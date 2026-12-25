@@ -47,7 +47,7 @@ class CartaoLoja(QFrame):
 
 
 class PaginaResumo(QScrollArea):
-    def __init__(self, conferir) -> None:
+    def __init__(self, conferir, baixar) -> None:
         super().__init__()
         self.setWidgetResizable(True)
         miolo = QWidget()
@@ -57,9 +57,15 @@ class PaginaResumo(QScrollArea):
         lay.setContentsMargins(28, 24, 28, 28)
         lay.setSpacing(18)
 
-        lay.addWidget(texto("Resumo da conferência", "titulo"))
+        cabecalho = QHBoxLayout()
+        titulos = QVBoxLayout()
+        titulos.addWidget(texto("Resumo da conferência", "titulo"))
         self.sub = texto("", "suave")
-        lay.addWidget(self.sub)
+        titulos.addWidget(self.sub)
+        cabecalho.addLayout(titulos)
+        cabecalho.addStretch()
+        cabecalho.addWidget(botao("Baixar planilha", "principal", baixar), 0, Qt.AlignVCenter)
+        lay.addLayout(cabecalho)
 
         destaque = QFrame()
         destaque.setObjectName("destaque")

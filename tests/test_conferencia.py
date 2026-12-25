@@ -4,8 +4,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import openpyxl
+
 import database
 from core import estatisticas
+from exportar import exportar_conferencia
 
 
 def nota(n, data="2026-12-24", funcao="deb"):
@@ -69,6 +72,21 @@ class Historico(unittest.TestCase):
     def test_debito_com_acento_conta_como_debito(self):
         s = estatisticas([{**nota(1, funcao="1x"), "modalidade": "débito", "checked": 0}])
         self.assertEqual((s["deb"][0], s["1x"][0]), (1, 0))
+
+
+class Planilha(unittest.TestCase):
+    def test_abas_valores_e_autorizador_como_texto(self):
+        notas = [{**nota(1), "checked": 1, "autorizador": "087392"},
+                 {**nota(2, funcao="1x"), "checked": 0, "autorizador": "=1+1"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = Path(tmp) / "c.xlsx"
+            exportar_conferencia(destino, notas, {"periodo_inicio": "2026-12-24", "periodo_fim": "2026-12-24"})
+            wb = openpyxl.load_workbook(destino)
+            self.assertEqual(wb.sheetnames, ["Resumo", "Sapiranga", "Palmeiras"])
+            ws = wb["Sapiranga"]
+            self.assertEqual((ws["A5"].value, ws["D5"].value, ws["G5"].value), ("Lançada", 11.0, "087392"))
+            self.assertEqual((ws["G6"].value, ws["G6"].data_type), ("=1+1", "s"))
+            wb.close()
 
 
 class PastaDeDados(unittest.TestCase):

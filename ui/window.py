@@ -3,8 +3,8 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QStandardPaths, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QDialog, QFileDialog, QHBoxLayout, QMainWindow, QMessageBox,
     QStackedWidget, QVBoxLayout, QWidget,
@@ -15,6 +15,7 @@ from database import (
     ensure_sql_exists, get_checked_map, load_from_sql,
     replace_notas_preserving_checks, set_checked,
 )
+from exportar import exportar_conferencia, nome_sugerido
 from parser import parse_rede_excel
 from ui.conferencia import PaginaConferencia
 from ui.dialogo_periodo import DialogoPeriodo
@@ -42,7 +43,7 @@ class MainWindow(QMainWindow):
 
         self.paginas = QStackedWidget()
         self.inicio = PaginaInicio(self.carregar, self.abrir_ultima)
-        self.resumo = PaginaResumo(self.conferir_loja)
+        self.resumo = PaginaResumo(self.conferir_loja, self.baixar_planilha)
         self.conferencia = PaginaConferencia()
         for p in (self.inicio, self.resumo, self.conferencia):
             self.paginas.addWidget(p)
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
             painel.tabela.copiou.connect(self.aviso.mostrar)
 
         QShortcut(QKeySequence.Open, self, activated=self.carregar)
+        QShortcut(QKeySequence.Save, self, activated=self.baixar_planilha)
         QShortcut(QKeySequence.Find, self, activated=self._focar_busca)
 
         self._atualizar()
@@ -80,6 +82,9 @@ class MainWindow(QMainWindow):
             self.navs.append(b)
             lay.addWidget(b)
         lay.addStretch()
+        self.btn_baixar = botao("Baixar planilha", "", self.baixar_planilha)
+        self.btn_baixar.setToolTip("Salvar a conferência em Excel (Ctrl+S)")
+        lay.addWidget(self.btn_baixar)
         lay.addWidget(botao("Carregar relatório", "principal", self.carregar))
         salvo = texto("Salvo automaticamente no .sql", "menuSuave")
         salvo.setWordWrap(True)
@@ -123,6 +128,7 @@ class MainWindow(QMainWindow):
         self.conferencia.atualizar(linhas, periodo, ini != fim)
         for nav in self.navs[1:]:
             nav.setEnabled(bool(linhas))
+        self.btn_baixar.setEnabled(bool(linhas))
 
     def marcar(self, tx_hash: str, checked: int) -> None:
         try:
@@ -167,6 +173,34 @@ class MainWindow(QMainWindow):
         self._atualizar()
         self.ir(self.resumo)
         self.aviso.mostrar(f"{plural(len(registros), 'nota carregada', 'notas carregadas')}")
+
+    def baixar_planilha(self) -> None:
+        linhas = self._linhas()
+        if not linhas:
+            return
+        pasta = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or str(Path.home())
+        caminho, _ = QFileDialog.getSaveFileName(
+            self, "Salvar planilha da conferência",
+            str(Path(pasta) / nome_sugerido(self.meta)), "Planilha Excel (*.xlsx)",
+        )
+        if not caminho:
+            return
+        if not caminho.lower().endswith(".xlsx"):
+            caminho += ".xlsx"
+        try:
+            exportar_conferencia(caminho, linhas, self.meta)
+        except OSError as erro:
+            QMessageBox.critical(self, "Não foi possível salvar a planilha",
+                                 f"Se ela já estiver aberta no Excel, feche e tente de novo.\n\n{erro}")
+            return
+        pergunta = QMessageBox(self)
+        pergunta.setWindowTitle("Planilha salva")
+        pergunta.setText(f"Planilha salva em:\n{caminho}")
+        abrir = pergunta.addButton("Abrir planilha", QMessageBox.AcceptRole)
+        pergunta.addButton("Fechar", QMessageBox.RejectRole)
+        pergunta.exec()
+        if pergunta.clickedButton() is abrir:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(caminho))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

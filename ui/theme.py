@@ -37,6 +37,7 @@ QLabel#suave {{ color: {SUAVE}; }}
 QFrame#cartao {{ background: {BRANCO}; border: 1px solid {LINHA}; border-radius: 16px; }}
 
 QWidget#menu {{ background: {TINTA}; }}
+QWidget#menu QPushButton:disabled {{ background: transparent; border-color: #43347A; color: #6F63A0; }}
 QWidget#menu QLabel {{ color: #FFFFFF; }}
 QWidget#menu QLabel#menuSuave {{ color: #B9AEE4; font-size: 12px; }}
 QPushButton#nav {{
