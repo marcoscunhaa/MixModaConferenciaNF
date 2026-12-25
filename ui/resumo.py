@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+
+from core import FINAIS, LOJAS, TIPOS, estatisticas, fmt_brl, plural
+from ui import theme
+from ui.widgets import Anel, Barra, botao, cartao, texto
+
+
+class CartaoLoja(QFrame):
+    def __init__(self, loja: str, conferir) -> None:
+        super().__init__()
+        self.setObjectName("cartao")
+        cor = theme.COR_LOJA[loja]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setSpacing(10)
+        topo = QHBoxLayout()
+        topo.addWidget(texto(loja, "secao", f"color: {cor}; font-size: 18px;"))
+        topo.addStretch()
+        topo.addWidget(texto(f"Máquina final {FINAIS[loja]}", "suave"))
+        lay.addLayout(topo)
+        self.valor = texto("", "", "font-size: 30px; font-weight: 700;")
+        self.notas = texto("", "suave")
+        self.barra = Barra(cor, altura=10)
+        lay.addWidget(self.valor)
+        lay.addWidget(self.notas)
+        lay.addWidget(self.barra)
+        base = QHBoxLayout()
+        self.falta = texto("", "", "font-weight: 600;")
+        base.addWidget(self.falta)
+        base.addStretch()
+        base.addWidget(botao("Conferir notas", "", lambda: conferir(loja)))
+        lay.addLayout(base)
+
+    def atualizar(self, s: dict) -> None:
+        self.valor.setText(fmt_brl(s["val"]))
+        self.notas.setText(f"{plural(s['qtd'], 'nota', 'notas')}, {s['ok']} já lançadas")
+        self.barra.definir(s["pct"])
+        if s["falta"]:
+            self.falta.setStyleSheet(f"font-weight: 700; color: {theme.AMBAR};")
+            self.falta.setText(f"Faltam {s['falta']} ({fmt_brl(s['falta_val'])})")
+        else:
+            self.falta.setStyleSheet(f"font-weight: 700; color: {theme.VERDE};")
+            self.falta.setText("Tudo lançado" if s["qtd"] else "Sem vendas no período")
+
+
+class PaginaResumo(QScrollArea):
+    def __init__(self, conferir) -> None:
+        super().__init__()
+        self.setWidgetResizable(True)
+        miolo = QWidget()
+        miolo.setObjectName("pagina")
+        self.setWidget(miolo)
+        lay = QVBoxLayout(miolo)
+        lay.setContentsMargins(28, 24, 28, 28)
+        lay.setSpacing(18)
+
+        lay.addWidget(texto("Resumo da conferência", "titulo"))
+        self.sub = texto("", "suave")
+        lay.addWidget(self.sub)
+
+        destaque = QFrame()
+        destaque.setObjectName("destaque")
+        destaque.setStyleSheet(
+            "QFrame#destaque { border-radius: 20px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+            f" stop:0 {theme.TINTA}, stop:0.55 #4A22B8, stop:1 #B0188C); }}"
+            "QFrame#destaque QLabel { color: white; }"
+        )
+        d = QHBoxLayout(destaque)
+        d.setContentsMargins(30, 24, 30, 24)
+        d.setSpacing(34)
+        esq = QVBoxLayout()
+        esq.addStretch()
+        esq.addWidget(texto("Total das duas lojas", "", "font-size: 15px;"))
+        self.total = texto("", "", "font-size: 46px; font-weight: 700;")
+        self.total_qtd = texto("", "", "font-size: 15px;")
+        esq.addWidget(self.total)
+        esq.addWidget(self.total_qtd)
+        esq.addStretch()
+        d.addLayout(esq)
+        d.addStretch()
+        meio = QVBoxLayout()
+        meio.addStretch()
+        self.lancado = texto("", "", "font-size: 15px; font-weight: 600;")
+        self.pendente = texto("", "", "font-size: 15px; font-weight: 600;")
+        meio.addWidget(self.lancado)
+        meio.addWidget(self.pendente)
+        meio.addStretch()
+        d.addLayout(meio)
+        self.anel = Anel()
+        d.addWidget(self.anel)
+        lay.addWidget(destaque)
+
+        lojas = QHBoxLayout()
+        lojas.setSpacing(18)
+        self.cartoes = {loja: CartaoLoja(loja, conferir) for loja in LOJAS}
+        for c in self.cartoes.values():
+            lojas.addWidget(c, 1)
+        lay.addLayout(lojas)
+
+        quadro, q = cartao(22)
+        q.addWidget(texto("Quantas notas e quanto em cada forma de pagamento", "secao"))
+        grade = QGridLayout()
+        grade.setHorizontalSpacing(0)
+        grade.setVerticalSpacing(0)
+        self.celulas: dict[tuple[int, int], object] = {}
+        colunas = [*LOJAS, "Duas lojas"]
+        linhas = ["Forma de pagamento", *[nome for _, nome in TIPOS], "Total"]
+        for c, nome in enumerate(colunas):
+            cor = theme.COR_LOJA.get(nome, theme.TINTA)
+            cab = texto(nome, "", f"color: {cor}; font-weight: 700; padding: 10px 12px;"
+                                  f" border-bottom: 3px solid {cor};")
+            cab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grade.addWidget(cab, 0, c + 1)
+        for l, nome in enumerate(linhas):
+            total = l == len(linhas) - 1
+            base = "padding: 12px; border-bottom: 1px solid #E4E0F2;"
+            if total:
+                base = "padding: 12px; background: #F0EDFC; font-weight: 700;"
+            if l == 0:
+                base = f"padding: 10px 12px; color: {theme.SUAVE}; border-bottom: 3px solid #E4E0F2;"
+            grade.addWidget(texto(nome, "", base), l, 0)
+            if l == 0:
+                continue
+            for c in range(len(colunas)):
+                cel = texto("", "", base)
+                cel.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                cel.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                grade.addWidget(cel, l, c + 1)
+                self.celulas[(l, c)] = cel
+        grade.setColumnStretch(0, 2)
+        for c in range(1, 4):
+            grade.setColumnStretch(c, 3)
+        q.addLayout(grade)
+        lay.addWidget(quadro)
+        lay.addStretch()
+
+    def atualizar(self, linhas: list[dict], periodo: str, arquivo: str) -> None:
+        self.sub.setText(f"{periodo}. Arquivo: {arquivo or 'nenhum'}")
+        por_loja = [estatisticas([r for r in linhas if r["loja"] == loja]) for loja in LOJAS]
+        geral = estatisticas(linhas)
+        self.total.setText(fmt_brl(geral["val"]))
+        self.total_qtd.setText(plural(geral["qtd"], "nota", "notas"))
+        self.lancado.setText(f"Lançadas: {geral['ok']} ({fmt_brl(geral['ok_val'])})")
+        self.pendente.setText(f"Faltam: {geral['falta']} ({fmt_brl(geral['falta_val'])})")
+        self.anel.definir(geral["pct"])
+        for loja, s in zip(LOJAS, por_loja):
+            self.cartoes[loja].atualizar(s)
+        for c, s in enumerate([*por_loja, geral]):
+            valores = [s[chave] for chave, _ in TIPOS] + [(s["qtd"], s["val"])]
+            for l, (qtd, val) in enumerate(valores, start=1):
+                self.celulas[(l, c)].setText(f"{plural(qtd, 'nota', 'notas')}    {fmt_brl(val)}")
