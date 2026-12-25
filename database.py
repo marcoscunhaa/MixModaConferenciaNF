@@ -1,13 +1,57 @@
 from __future__ import annotations
 
 import hashlib
-import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 SQL_FILE = DATA_DIR / "conferencia_notas.sql"
+
+
+def _history_file() -> Path:
+    """Histórico de notas lançadas. Sobrevive à troca de relatório e de período."""
+    return DATA_DIR / "notas_lancadas.sql"
+
+
+def load_history() -> set[str]:
+    path = _history_file()
+    if not path.exists():
+        return set()
+    return set(re.findall(r"VALUES \('([0-9a-f]{64})'\)", path.read_text(encoding="utf-8")))
+
+
+def save_history(hashes: set[str]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    linhas = [
+        "-- Notas ja lancadas (todos os periodos)",
+        "CREATE TABLE IF NOT EXISTS lancadas (tx_hash TEXT PRIMARY KEY);",
+    ]
+    linhas += [f"INSERT INTO lancadas (tx_hash) VALUES ('{h}');" for h in sorted(hashes)]
+    tmp = _history_file().with_suffix(".sql.tmp")
+    tmp.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    tmp.replace(_history_file())
+
+
+def set_checked(conn: sqlite3.Connection, tx_hash: str, checked: int, meta: dict[str, str]) -> None:
+    conn.execute(
+        "UPDATE notas SET checked = ?, updated_at = datetime('now', 'localtime') WHERE tx_hash = ?",
+        (checked, tx_hash),
+    )
+    conn.commit()
+    history = load_history()
+    if checked:
+        history.add(tx_hash)
+    else:
+        history.discard(tx_hash)
+    save_history(history)
+    save_sql_dump(
+        conn,
+        meta.get("periodo_inicio", ""),
+        meta.get("periodo_fim", ""),
+        meta.get("origem_arquivo", ""),
+    )
 
 
 def make_tx_hash(record: dict[str, Any]) -> str:
@@ -181,10 +225,11 @@ def load_from_sql() -> tuple[sqlite3.Connection, dict[str, str]]:
 
 
 def get_checked_map(conn: sqlite3.Connection) -> dict[str, int]:
-    return {
-        row["tx_hash"]: int(row["checked"])
-        for row in conn.execute("SELECT tx_hash, checked FROM notas")
-    }
+    checked = {h: 1 for h in load_history()}
+    # Inclui checks gravados pela versão anterior, que só existiam na tabela de notas.
+    for row in conn.execute("SELECT tx_hash FROM notas WHERE checked = 1"):
+        checked[row["tx_hash"]] = 1
+    return checked
 
 
 def replace_notas_preserving_checks(
@@ -195,6 +240,8 @@ def replace_notas_preserving_checks(
     periodo_fim: str,
     origem_arquivo: str,
 ) -> None:
+    # Grava o histórico antes de apagar, para não perder checks de outros períodos.
+    save_history({h for h, ok in checked_map.items() if ok})
     conn.execute("DELETE FROM notas")
     for rec in records:
         tx_hash = rec["tx_hash"]
