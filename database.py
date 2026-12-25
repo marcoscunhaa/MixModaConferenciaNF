@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+def _pasta_de_dados() -> Path:
+    """Onde fica o .sql: ao lado do .exe quando empacotado, ou ao lado do código.
+
+    No .exe, __file__ aponta para uma pasta temporária apagada ao fechar o app.
+    """
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parent / "data"
+    pasta = Path(sys.executable).resolve().parent / "data"
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=pasta):
+            pass
+    except OSError:
+        # Pasta protegida (ex.: Arquivos de Programas): usa a pasta do usuário.
+        pasta = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ConferenciaNotas"
+    return pasta
+
+
+DATA_DIR = _pasta_de_dados()
 SQL_FILE = DATA_DIR / "conferencia_notas.sql"
 
 

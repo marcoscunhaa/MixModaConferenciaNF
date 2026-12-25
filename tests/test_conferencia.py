@@ -1,6 +1,8 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import database
 from core import estatisticas
@@ -67,6 +69,14 @@ class Historico(unittest.TestCase):
     def test_debito_com_acento_conta_como_debito(self):
         s = estatisticas([{**nota(1, funcao="1x"), "modalidade": "débito", "checked": 0}])
         self.assertEqual((s["deb"][0], s["1x"][0]), (1, 0))
+
+
+class PastaDeDados(unittest.TestCase):
+    def test_exe_grava_ao_lado_do_executavel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = str(Path(tmp) / "app.exe")
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", exe):
+                self.assertEqual(database._pasta_de_dados(), Path(tmp).resolve() / "data")
 
 
 if __name__ == "__main__":

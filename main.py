@@ -12,6 +12,9 @@ def main() -> None:
     app = QApplication(sys.argv)
     apply_theme(app)
     win = MainWindow()
+    if "--teste-inicializacao" in sys.argv:
+        # Usado pelo GitHub Actions: abre tudo, cria o .sql e fecha.
+        sys.exit(0)
     win.showMaximized()
     sys.exit(app.exec())
 

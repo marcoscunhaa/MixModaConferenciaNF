@@ -1,0 +1,67 @@
+name: Gerar .exe (Windows)
+
+on:
+  push:
+    branches: [main, remake-visual]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      NOME: ConferenciaNotasMixModa
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Testes
+        run: python -m unittest discover -s tests -t .
+
+      - name: Gerar o .exe
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name $env:NOME
+          --add-data "ui/seta.svg;ui"
+          main.py
+
+      - name: Testar o .exe (abre e cria o .sql)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory teste | Out-Null
+          Copy-Item "dist/$env:NOME.exe" teste/
+          $p = Start-Process "teste/$env:NOME.exe" -ArgumentList "--teste-inicializacao" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "O .exe não respondeu" }
+          if ($p.ExitCode -ne 0) { throw "O .exe saiu com código $($p.ExitCode)" }
+          if (-not (Test-Path teste/data/conferencia_notas.sql)) { throw "O .sql não foi criado" }
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.NOME }}
+          path: dist/${{ env.NOME }}.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ConferenciaNotasMixModa
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ConferenciaNotasMixModa.exe --repo "$GITHUB_REPOSITORY" --generate-notes
