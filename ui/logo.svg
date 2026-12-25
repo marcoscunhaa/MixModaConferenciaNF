@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="116" fill="#1D1240"/>
+  <!-- comprovante com a borda picotada -->
+  <path fill="#FFFFFF" d="M136 116 Q136 92 160 92 H352 Q376 92 376 116 V420 L336 392 L296 420 L256 392 L216 420 L176 392 L136 420 Z"/>
+  <!-- check: um traço para cada loja -->
+  <g fill="none" stroke-width="40" stroke-linecap="round">
+    <path stroke="#2456F5" d="M188 240 L236 288"/>
+    <path stroke="#D91A7F" d="M236 288 L328 184"/>
+  </g>
+</svg>

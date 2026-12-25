@@ -21,7 +21,7 @@ from ui.conferencia import PaginaConferencia
 from ui.dialogo_periodo import DialogoPeriodo
 from ui.inicio import PaginaInicio
 from ui.resumo import PaginaResumo
-from ui.widgets import Aviso, botao, texto
+from ui.widgets import Aviso, botao, logo, texto
 
 
 class MainWindow(QMainWindow):
@@ -69,6 +69,8 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(menu)
         lay.setContentsMargins(14, 22, 14, 18)
         lay.setSpacing(6)
+        lay.addWidget(logo(56))
+        lay.addSpacing(6)
         lay.addWidget(texto("Mix Moda", "", "font-size: 22px; font-weight: 700;"))
         lay.addWidget(texto("Conferência de notas", "menuSuave"))
         lay.addSpacing(22)

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from ui import theme
 
 
 def texto(conteudo: str = "", nome: str = "", estilo: str = "") -> QLabel:
@@ -22,6 +24,13 @@ def botao(rotulo: str, nome: str = "", acao=None) -> QPushButton:
     if acao:
         b.clicked.connect(lambda _=False: acao())
     return b
+
+
+def logo(tamanho: int) -> QLabel:
+    label = QLabel()
+    label.setPixmap(QIcon(theme.LOGO).pixmap(QSize(tamanho, tamanho), label.devicePixelRatioF()))
+    label.setFixedSize(tamanho, tamanho)
+    return label
 
 
 def cartao(margem: int = 20, espaco: int = 10) -> tuple[QFrame, QVBoxLayout]:

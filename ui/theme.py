@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 
 TINTA = "#1D1240"      # texto e menu lateral
@@ -18,6 +18,7 @@ VERDE = "#00875F"      # lançada
 AMBAR = "#B86E00"      # falta lançar
 
 SETA = (Path(__file__).parent / "seta.svg").as_posix()
+LOGO = (Path(__file__).parent / "logo.ico").as_posix()
 
 COR_LOJA = {"Loja Sapiranga": AZUL, "Loja Palmeiras": MAGENTA}
 COR_TIPO = {
@@ -96,4 +97,5 @@ def apply_theme(app: QApplication) -> None:
     ):
         pal.setColor(role, QColor(cor))
     app.setPalette(pal)
+    app.setWindowIcon(QIcon(LOGO))
     app.setStyleSheet(QSS)

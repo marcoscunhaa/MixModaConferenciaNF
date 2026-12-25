@@ -33,6 +33,8 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name $env:NOME
           --add-data "ui/seta.svg;ui"
+          --add-data "ui/logo.ico;ui"
+          --icon ui/logo.ico
           main.py
 
       - name: Testar o .exe (abre e cria o .sql)

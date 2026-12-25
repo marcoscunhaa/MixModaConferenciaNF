@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from core import estatisticas, fmt_brl, fmt_periodo, plural
-from ui.widgets import Barra, botao, cartao, texto
+from ui.widgets import Barra, botao, cartao, logo, texto
 from ui import theme
 
 
@@ -15,6 +15,8 @@ class PaginaInicio(QWidget):
         fora = QVBoxLayout(self)
         fora.setContentsMargins(40, 40, 40, 40)
         fora.addStretch(1)
+        fora.addWidget(logo(88), 0, Qt.AlignHCenter)
+        fora.addSpacing(10)
         titulo = texto("Conferência de notas", "titulo", "font-size: 32px;")
         sub = texto("Vendas da Rede contra as notas fiscais das duas lojas.", "suave", "font-size: 15px;")
         for w in (titulo, sub):
