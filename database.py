@@ -1,0 +1,228 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+SQL_FILE = DATA_DIR / "conferencia_notas.sql"
+
+
+def make_tx_hash(record: dict[str, Any]) -> str:
+    """Chave estável para reconhecer a mesma nota ao importar novos relatórios."""
+    raw = "|".join([
+        str(record.get("maquina_final", "")).strip(),
+        str(record.get("data_venda", "")).strip(),
+        str(record.get("hora_venda", "")).strip(),
+        f"{float(record.get('valor', 0.0)):.2f}",
+        str(record.get("funcao", "")).strip(),
+        str(record.get("bandeira", "")).strip().upper(),
+        str(record.get("autorizador", "")).strip().upper(),
+        str(record.get("nsu", "")).strip(),
+    ])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _sql_quote(val: Any) -> str:
+    if val is None:
+        return "NULL"
+    if isinstance(val, (int, float)):
+        return str(val)
+    text = str(val).replace("'", "''")
+    return f"'{text}'"
+
+
+def _build_memory_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("""
+        CREATE TABLE meta (
+            chave TEXT PRIMARY KEY,
+            valor TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE notas (
+            tx_hash TEXT PRIMARY KEY,
+            loja TEXT NOT NULL,
+            maquina_final TEXT NOT NULL,
+            data_venda TEXT NOT NULL,
+            hora_venda TEXT NOT NULL,
+            valor REAL NOT NULL,
+            modalidade TEXT NOT NULL,
+            tipo_venda TEXT NOT NULL,
+            parcelas INTEGER NOT NULL,
+            funcao TEXT NOT NULL,
+            bandeira TEXT NOT NULL,
+            autorizador TEXT NOT NULL,
+            nsu TEXT NOT NULL,
+            checked INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    conn.commit()
+    return conn
+
+
+def ensure_sql_exists() -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not SQL_FILE.exists():
+        conn = _build_memory_db()
+        save_sql_dump(conn, periodo_inicio="", periodo_fim="", origem_arquivo="")
+        conn.close()
+    return SQL_FILE
+
+
+def export_sql_text(
+    conn: sqlite3.Connection,
+    periodo_inicio: str = "",
+    periodo_fim: str = "",
+    origem_arquivo: str = "",
+) -> str:
+    lines = [
+        "-- Conferencia de Notas - Dump SQL (auto-gerado e sobrescrito)",
+        "BEGIN TRANSACTION;",
+        "DROP TABLE IF EXISTS meta;",
+        "DROP TABLE IF EXISTS notas;",
+        """CREATE TABLE meta (
+            chave TEXT PRIMARY KEY,
+            valor TEXT NOT NULL
+        );""",
+        """CREATE TABLE notas (
+            tx_hash TEXT PRIMARY KEY,
+            loja TEXT NOT NULL,
+            maquina_final TEXT NOT NULL,
+            data_venda TEXT NOT NULL,
+            hora_venda TEXT NOT NULL,
+            valor REAL NOT NULL,
+            modalidade TEXT NOT NULL,
+            tipo_venda TEXT NOT NULL,
+            parcelas INTEGER NOT NULL,
+            funcao TEXT NOT NULL,
+            bandeira TEXT NOT NULL,
+            autorizador TEXT NOT NULL,
+            nsu TEXT NOT NULL,
+            checked INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );""",
+    ]
+
+    meta_rows = [
+        ("periodo_inicio", periodo_inicio),
+        ("periodo_fim", periodo_fim),
+        ("origem_arquivo", origem_arquivo),
+    ]
+    for k, v in meta_rows:
+        lines.append(f"INSERT INTO meta (chave, valor) VALUES ({_sql_quote(k)}, {_sql_quote(v)});")
+
+    cur = conn.execute("SELECT * FROM notas ORDER BY loja, data_venda DESC, hora_venda DESC")
+    cols = [d[0] for d in cur.description]
+    col_sql = ", ".join(cols)
+    for row in cur.fetchall():
+        vals_sql = ", ".join(_sql_quote(row[c]) for c in cols)
+        lines.append(f"INSERT INTO notas ({col_sql}) VALUES ({vals_sql});")
+
+    lines.append("COMMIT;")
+    return "\n".join(lines) + "\n"
+
+
+def save_sql_dump(
+    conn: sqlite3.Connection,
+    periodo_inicio: str = "",
+    periodo_fim: str = "",
+    origem_arquivo: str = "",
+) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    sql_text = export_sql_text(conn, periodo_inicio, periodo_fim, origem_arquivo)
+    tmp_path = SQL_FILE.with_suffix(".sql.tmp")
+    tmp_path.write_text(sql_text, encoding="utf-8")
+    tmp_path.replace(SQL_FILE)
+
+
+def load_from_sql() -> tuple[sqlite3.Connection, dict[str, str]]:
+    ensure_sql_exists()
+    sql_text = SQL_FILE.read_text(encoding="utf-8")
+    conn = _build_memory_db()
+
+    # Coleta apenas comandos INSERT completos (multilinha ou linha única)
+    statements: list[str] = []
+    buf: list[str] = []
+    capturing = False
+
+    for line in sql_text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("--"):
+            continue
+        if not capturing and s.upper().startswith("INSERT "):
+            capturing = True
+            buf = [line]
+            if s.endswith(";"):
+                statements.append("\n".join(buf))
+                buf = []
+                capturing = False
+        elif capturing:
+            buf.append(line)
+            if s.endswith(";"):
+                statements.append("\n".join(buf))
+                buf = []
+                capturing = False
+
+    if statements:
+        conn.executescript("\n".join(statements))
+        conn.commit()
+
+    meta: dict[str, str] = {}
+    for row in conn.execute("SELECT chave, valor FROM meta"):
+        meta[row["chave"]] = row["valor"]
+    return conn, meta
+
+
+
+def get_checked_map(conn: sqlite3.Connection) -> dict[str, int]:
+    return {
+        row["tx_hash"]: int(row["checked"])
+        for row in conn.execute("SELECT tx_hash, checked FROM notas")
+    }
+
+
+def replace_notas_preserving_checks(
+    conn: sqlite3.Connection,
+    records: list[dict[str, Any]],
+    checked_map: dict[str, int],
+    periodo_inicio: str,
+    periodo_fim: str,
+    origem_arquivo: str,
+) -> None:
+    conn.execute("DELETE FROM notas")
+    for rec in records:
+        tx_hash = rec["tx_hash"]
+        checked = 1 if checked_map.get(tx_hash, 0) else 0
+        conn.execute(
+            """
+            INSERT INTO notas (
+                tx_hash, loja, maquina_final, data_venda, hora_venda, valor,
+                modalidade, tipo_venda, parcelas, funcao, bandeira, autorizador,
+                nsu, checked, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+            """,
+            (
+                tx_hash,
+                rec["loja"],
+                rec["maquina_final"],
+                rec["data_venda"],
+                rec["hora_venda"],
+                float(rec["valor"]),
+                rec["modalidade"],
+                rec["tipo_venda"],
+                int(rec["parcelas"]),
+                rec["funcao"],
+                rec["bandeira"],
+                rec["autorizador"],
+                rec["nsu"],
+                checked,
+            ),
+        )
+    conn.commit()
+    save_sql_dump(conn, periodo_inicio, periodo_fim, origem_arquivo)
