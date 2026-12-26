@@ -67,11 +67,24 @@ def _format_funcao(modalidade: str, tipo: str, parcelas: int) -> str:
     return "1x"
 
 
+STATUS_PIX_PAGO = {"", "aprovada", "aprovado", "paga", "pago", "recebida", "recebido", "concluida", "concluido"}
+
+
+def _eh_pix(modalidade: str, tipo: str, bandeira: str, meio: str, id_transacao: str) -> bool:
+    if any("pix" in _norm(c) for c in (modalidade, tipo, bandeira, meio)):
+        return True
+    # A Rede identifica o Pix pela coluna "ID Transação" (cartão vem com "-").
+    cartao = _norm(modalidade) in ("debito", "credito")
+    return id_transacao not in ("", "-") and not cartao
+
+
 def parse_rede_excel(
     filepath: str | Path,
     data_inicio: dt.date,
     data_fim: dt.date,
+    pix_ignorados: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """Lê o relatório. Pix que não puder ser aproveitado é descrito em pix_ignorados."""
     wb = openpyxl.load_workbook(filepath, data_only=True)
     ws = wb.active
 
@@ -91,7 +104,10 @@ def parse_rede_excel(
 
         status = str(get(row, "status da venda", "")).strip().lower()
         cancelada = str(get(row, "cancelada pelo estabelecimento", "não")).strip().lower()
-        if status and status != "aprovada":
+        id_transacao = str(get(row, "ID Transação", "") or "").strip()
+        pix = _eh_pix(*(str(get(row, c, "") or "") for c in
+                        ("modalidade", "tipo", "bandeira", "meio de pagamento")), id_transacao)
+        if not pix and status and status != "aprovada":
             continue
         if cancelada in ("sim", "yes", "true", "1"):
             continue
@@ -103,7 +119,13 @@ def parse_rede_excel(
         maq_raw = str(get(row, "código da maquininha", "")).strip()
         maq_final = maq_raw[-4:] if len(maq_raw) >= 4 else maq_raw
         loja = LOJA_POR_MAQUINA.get(maq_final)
+        if pix and _norm(status) not in STATUS_PIX_PAGO:
+            if pix_ignorados is not None:
+                pix_ignorados.append(f"situação \"{status}\"")
+            continue
         if not loja:
+            if pix and pix_ignorados is not None:
+                pix_ignorados.append("sem o código de uma das máquinas")
             continue
 
         valor_raw = get(row, "valor da venda atualizado")
@@ -124,6 +146,11 @@ def parse_rede_excel(
         autorizador = _normalize_autorizador(get(row, "número da autorização (Auto)", ""))
         nsu = str(get(row, "NSU/CV", "")).strip()
         hora_str = _parse_time(get(row, "hora da venda"))
+        if pix:
+            modalidade = funcao = "pix"
+            bandeira, autorizador, parcelas = "Pix", "", 1
+            # Distingue dois Pix de mesmo valor no mesmo horário.
+            nsu = id_transacao if id_transacao not in ("", "-") else nsu
 
         rec = {
             "loja": loja,

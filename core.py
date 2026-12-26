@@ -17,7 +17,12 @@ USUARIOS = {
     "marcos": ("Marcos", ("Loja Sapiranga", "Loja Palmeiras")),
     "eliane": ("Eliane", ("Mix Cosméticos", "Loja Sítio São João")),
 }
-TIPOS = (("deb", "Débito"), ("1x", "Crédito à vista"), ("parc", "Crédito parcelado"))
+TIPOS = (("deb", "Débito"), ("1x", "Crédito à vista"), ("parc", "Crédito parcelado"), ("pix", "Pix"))
+USUARIOS_COM_PIX = ("eliane",)  # quem também lança nota de Pix
+
+
+def tipos_exibidos(com_pix: bool) -> tuple:
+    return TIPOS if com_pix else tuple(t for t in TIPOS if t[0] != "pix")
 
 
 def saudacao(hora: int) -> str:
@@ -58,6 +63,8 @@ def tipo_de(rec: dict[str, Any]) -> str:
     # O parser grava débito como "1x" (o acento de "débito" escapa do teste), então
     # a modalidade é quem decide. Mudar o parser mudaria o tx_hash e perderia checks.
     modalidade = str(rec.get("modalidade", "")).strip().lower().replace("é", "e")
+    if modalidade == "pix":
+        return "pix"
     if funcao.startswith("deb") or "deb" in modalidade:
         return "deb"
     return "1x" if funcao == "1x" else "parc"

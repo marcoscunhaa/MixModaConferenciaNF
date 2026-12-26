@@ -83,5 +83,7 @@ class DialogoPeriodo(QDialog):
         linhas = []
         for loja in self.lojas:
             s = estatisticas([{**r, "checked": 0} for r in sel if r["loja"] == loja])
-            linhas.append(f"{loja}: {plural(s['qtd'], 'nota', 'notas')}, {fmt_brl(s['val'])}")
+            pix = s["pix"][0]
+            extra = f" (sendo {pix} Pix)" if pix else ""
+            linhas.append(f"{loja}: {plural(s['qtd'], 'nota', 'notas')}{extra}, {fmt_brl(s['val'])}")
         self.previa.setText("\n".join(linhas))

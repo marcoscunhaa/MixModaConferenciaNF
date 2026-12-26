@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import FINAIS, USUARIOS, fmt_periodo, plural
+from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, fmt_periodo, plural, tipo_de
 from database import (
     ensure_sql_exists, get_checked_map, get_meta, load_from_sql,
     replace_notas_preserving_checks, set_checked,
@@ -116,8 +116,9 @@ class MainWindow(QMainWindow):
             if pagina is not None:
                 self.paginas.removeWidget(pagina)
                 pagina.deleteLater()
-        self.resumo = PaginaResumo(lojas, self.conferir_loja, self.baixar_planilha)
-        self.conferencia = PaginaConferencia(lojas)
+        com_pix = usuario in USUARIOS_COM_PIX
+        self.resumo = PaginaResumo(lojas, self.conferir_loja, self.baixar_planilha, com_pix)
+        self.conferencia = PaginaConferencia(lojas, com_pix)
         self.paginas.addWidget(self.resumo)
         self.paginas.addWidget(self.conferencia)
         for painel in self.conferencia.paineis:
@@ -187,12 +188,22 @@ class MainWindow(QMainWindow):
         if not caminho:
             return
         try:
-            registros = parse_rede_excel(caminho, dt.date.min, dt.date.max)
+            ignorados: list[str] = []
+            registros = parse_rede_excel(caminho, dt.date.min, dt.date.max, ignorados)
         except Exception as erro:  # arquivo corrompido, aberto em outro programa etc.
             QMessageBox.critical(self, "Não consegui ler o arquivo",
                                  f"Confira se é um .xlsx da Rede e se ele não está aberto no Excel.\n\n{erro}")
             return
-        registros = [r for r in registros if r["loja"] in self.lojas]
+        com_pix = self.usuario in USUARIOS_COM_PIX
+        registros = [r for r in registros
+                     if r["loja"] in self.lojas and (com_pix or tipo_de(r) != "pix")]
+        if com_pix and ignorados:
+            motivos = ", ".join(sorted(set(ignorados)))
+            QMessageBox.warning(
+                self, "Há Pix fora da conferência",
+                f"{len(ignorados)} Pix deste arquivo não entraram ({motivos}). "
+                "Confira esses direto no extrato.",
+            )
         if not registros:
             finais = " ou ".join(FINAIS[loja] for loja in self.lojas)
             QMessageBox.warning(
@@ -215,7 +226,7 @@ class MainWindow(QMainWindow):
             self.meta["periodo_inicio"], self.meta["periodo_fim"], arquivo,
         )
         self.conferencia.busca.clear()
-        for filtro in (self.conferencia.lojas, self.conferencia.situacao, self.conferencia.tipo):
+        for filtro in (self.conferencia.vista, self.conferencia.lojas, self.conferencia.situacao, self.conferencia.tipo):
             next(iter(filtro.botoes.values())).setChecked(True)
         self._atualizar()
         self.ir(self.resumo)
@@ -237,7 +248,8 @@ class MainWindow(QMainWindow):
         if not caminho.lower().endswith(".xlsx"):
             caminho += ".xlsx"
         try:
-            exportar_conferencia(caminho, linhas, self.meta, lojas=self.lojas)
+            exportar_conferencia(caminho, linhas, self.meta, lojas=self.lojas,
+                                 com_pix=self.usuario in USUARIOS_COM_PIX)
         except OSError as erro:
             QMessageBox.critical(self, "Não foi possível salvar a planilha",
                                  f"Se ela já estiver aberta no Excel, feche e tente de novo.\n\n{erro}")

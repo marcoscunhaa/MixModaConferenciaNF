@@ -13,7 +13,7 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from core import CURTO, FINAIS, TIPOS, USUARIOS, fmt_periodo, tipo_de
+from core import CURTO, FINAIS, USUARIOS, fmt_periodo, tipo_de, tipos_exibidos
 from parser import _normalize_autorizador
 
 TINTA, SUAVE, LINHA, FAIXA = "1D1240", "6B6490", "E4E0F2", "F4F2FB"
@@ -24,6 +24,8 @@ COR_LOJA = {"Loja Sapiranga": "2456F5", "Loja Palmeiras": "D91A7F",
 MOEDA = 'R$ #,##0.00;-R$ #,##0.00;R$ 0,00'
 LANCADA, PENDENTE = "Lançada", "Falta lançar"
 PRIMEIRA = 5  # primeira linha de notas nas abas das lojas
+ABA_PIX = {"Loja Sapiranga": "Pix Sapiranga", "Loja Palmeiras": "Pix Palmeiras",
+           "Mix Cosméticos": "Pix Cosméticos", "Loja Sítio São João": "Pix São João"}
 
 
 def nome_sugerido(meta: dict[str, str], nome: str = "MixModa") -> str:
@@ -66,21 +68,23 @@ def _pagina(ws, paisagem: bool) -> None:
     ws.oddFooter.center.text = "Página &P de &N"
 
 
-def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
+def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str, pix: bool = False) -> int:
     """Cria a aba da loja e devolve a última linha de notas."""
-    ws = wb.create_sheet(CURTO[loja])
+    ws = wb.create_sheet(ABA_PIX[loja] if pix else CURTO[loja])
     cor = COR_LOJA[loja]
     ws.sheet_properties.tabColor = cor
     _pagina(ws, paisagem=False)
-    for letra, largura in zip("ABCDEFG", (18, 13, 9, 17, 11, 15, 17)):
+    letras = "ABCD" if pix else "ABCDEFG"  # Pix só tem situação, data, hora e valor
+    fim = letras[-1]
+    for letra, largura in zip(letras, (18, 13, 9, 17, 11, 15, 17)):
         ws.column_dimensions[letra].width = largura
 
     ultima = PRIMEIRA + max(len(notas), 1) - 1
-    _faixa(ws, 1, "G", loja, cor, tam=18, altura=32)
-    _faixa(ws, 2, "G", f"Máquina final {FINAIS[loja]}   |   {periodo}", cor, tam=10, altura=18, negrito=False)
+    _faixa(ws, 1, fim, f"{loja} | Pix" if pix else loja, cor, tam=18, altura=32)
+    _faixa(ws, 2, fim, f"Máquina final {FINAIS[loja]}   |   {periodo}", cor, tam=10, altura=18, negrito=False)
     ws.row_dimensions[3].height = 8
     titulos = ("Situação", "Data", "Hora", "Valor", "Função", "Bandeira", "Autorizador")
-    for letra, titulo in zip("ABCDEFG", titulos):
+    for letra, titulo in zip(letras, titulos):
         _cel(ws, f"{letra}4", titulo, cor="FFFFFF", negrito=True, fundo=TINTA,
              alinhar="right" if titulo == "Valor" else "center")
     ws.row_dimensions[4].height = 22
@@ -97,14 +101,14 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
             (str(r["bandeira"]), None, "center"),
             (_normalize_autorizador(r["autorizador"]), "@", "center"),
         )
-        for letra, (valor, formato, alinhar) in zip("ABCDEFG", valores):
+        for letra, (valor, formato, alinhar) in zip(letras, valores):
             c = _cel(ws, f"{letra}{n}", valor, fundo=fundo, formato=formato, alinhar=alinhar, borda=True)
             if isinstance(valor, str):
                 c.data_type = "s"  # texto do relatório nunca vira fórmula
         ws.row_dimensions[n].height = 18
 
     total = ultima + 1
-    for letra in "ABCDEFG":
+    for letra in letras:
         _cel(ws, f"{letra}{total}", None, fundo=LINHA)
     _cel(ws, f"A{total}", "Total visível", negrito=True, fundo=LINHA)
     # SUBTOTAL acompanha o filtro aplicado na planilha.
@@ -121,12 +125,13 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
             font=Font(color=letra_cor, bold=True), fill=PatternFill("solid", bgColor=fundo)))
 
     ws.freeze_panes = f"A{PRIMEIRA}"
-    ws.auto_filter.ref = f"A4:G{ultima}"
+    ws.auto_filter.ref = f"A4:{fim}{ultima}"
     ws.print_title_rows = "4:4"
     return ultima
 
 
-def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: str, arquivo: str, gerado: dt.datetime) -> None:
+def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict, periodo: str, arquivo: str, gerado: dt.datetime,
+                com_pix: bool) -> None:
     ws.title = "Resumo"
     ws.sheet_properties.tabColor = TINTA
     _pagina(ws, paisagem=True)
@@ -134,11 +139,17 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: st
     for letra, largura in zip("ABCDEFG", (26, 13, 18, 13, 18, 13, 18)):
         ws.column_dimensions[letra].width = largura
 
-    def col(loja: str, letra: str) -> str:
-        return f"'{CURTO[loja]}'!${letra}${PRIMEIRA}:${letra}${ultimas[loja]}"
+    tipos = tipos_exibidos(com_pix)
+
+    def col(loja: str, letra: str, pix: bool = False) -> str:
+        aba = ABA_PIX[loja] if pix else CURTO[loja]
+        ultima = ultimas[(loja, pix)]
+        return f"'{aba}'!${letra}${PRIMEIRA}:${letra}${ultima}"
 
     def nas_duas(modelo) -> str:
-        return "=" + "+".join(modelo(loja) for loja in lojas)
+        """Soma a fórmula nas abas de cartão e, se houver, nas de Pix."""
+        vistas = (False, True) if com_pix else (False,)
+        return "=" + "+".join(modelo(lambda letra, l=l, v=v: col(l, letra, v)) for l in lojas for v in vistas)
 
     _faixa(ws, 1, "G", "Mix Moda | Conferência de notas", TINTA, tam=20, altura=38)
     _faixa(ws, 2, "G", f"{periodo}   |   Arquivo: {arquivo or '-'}   |   Gerado em {gerado:%d/%m/%Y %H:%M}",
@@ -147,12 +158,12 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: st
     # Indicadores: rótulo na linha 4, número na linha 5.
     ws.row_dimensions[4].height, ws.row_dimensions[5].height = 20, 34
     indicadores = (
-        ("A", "Total vendido", nas_duas(lambda l: f"SUM({col(l, 'D')})"), MOEDA, TINTA),
-        ("B", "Notas", nas_duas(lambda l: f"COUNT({col(l, 'D')})"), "0", TINTA),
-        ("C", "Valor lançado", nas_duas(lambda l: f'SUMIF({col(l, "A")},"{LANCADA}",{col(l, "D")})'), MOEDA, VERDE),
-        ("D", "Lançadas", nas_duas(lambda l: f'COUNTIF({col(l, "A")},"{LANCADA}")'), "0", VERDE),
-        ("E", "Valor que falta", nas_duas(lambda l: f'SUMIF({col(l, "A")},"{PENDENTE}",{col(l, "D")})'), MOEDA, AMBAR),
-        ("F", "Faltam", nas_duas(lambda l: f'COUNTIF({col(l, "A")},"{PENDENTE}")'), "0", AMBAR),
+        ("A", "Total vendido", nas_duas(lambda c: f"SUM({c('D')})"), MOEDA, TINTA),
+        ("B", "Notas", nas_duas(lambda c: f"COUNT({c('D')})"), "0", TINTA),
+        ("C", "Valor lançado", nas_duas(lambda c: f'SUMIF({c("A")},"{LANCADA}",{c("D")})'), MOEDA, VERDE),
+        ("D", "Lançadas", nas_duas(lambda c: f'COUNTIF({c("A")},"{LANCADA}")'), "0", VERDE),
+        ("E", "Valor que falta", nas_duas(lambda c: f'SUMIF({c("A")},"{PENDENTE}",{c("D")})'), MOEDA, AMBAR),
+        ("F", "Faltam", nas_duas(lambda c: f'COUNTIF({c("A")},"{PENDENTE}")'), "0", AMBAR),
         ("G", "Conferido", "=IF(B5=0,0,ROUNDDOWN(D5/B5,2))", "0%", TINTA),
     )
     for letra, rotulo, formula, formato, cor in indicadores:
@@ -175,13 +186,16 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: st
     _cel(ws, "A8", "Forma de pagamento", negrito=True, borda=True)
     _cel(ws, "A9", None, borda=True)
 
-    linha_total = 10 + len(TIPOS)
-    for i, (chave, nome) in enumerate(TIPOS):
+    linha_total = 10 + len(tipos)
+    for i, (chave, nome) in enumerate(tipos):
         n = 10 + i
         _cel(ws, f"A{n}", nome, borda=True)
         for ini, fim, loja in grupos[:2]:
             funcao, valor = col(loja, "E"), col(loja, "D")
-            if chave == "parc":  # tudo que não é débito nem 1x
+            if chave == "pix":
+                qtd = f"=COUNT({col(loja, 'D', True)})"
+                soma = f"=SUM({col(loja, 'D', True)})"
+            elif chave == "parc":  # tudo que não é débito nem 1x
                 qtd = f'=COUNT({valor})-COUNTIF({funcao},"Deb")-COUNTIF({funcao},"1x")'
                 soma = f'=SUM({valor})-SUMIF({funcao},"Deb",{valor})-SUMIF({funcao},"1x",{valor})'
             else:
@@ -224,14 +238,16 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: st
 
 def exportar_conferencia(destino: str | Path, notas: list[dict], meta: dict[str, str],
                          gerado: dt.datetime | None = None,
-                         lojas: tuple[str, str] = USUARIOS["marcos"][1]) -> None:
+                         lojas: tuple[str, str] = USUARIOS["marcos"][1], com_pix: bool = False) -> None:
     periodo = fmt_periodo(meta.get("periodo_inicio", ""), meta.get("periodo_fim", ""))
     wb = Workbook()
     resumo = wb.active
     ultimas = {}
-    for loja in lojas:
-        da_loja = sorted((r for r in notas if r["loja"] == loja),
-                         key=lambda r: (r["data_venda"], r["hora_venda"]))
-        ultimas[loja] = _aba_loja(wb, loja, da_loja, periodo)
-    _aba_resumo(resumo, lojas, ultimas, periodo, meta.get("origem_arquivo", ""), gerado or dt.datetime.now())
+    for pix in ((False, True) if com_pix else (False,)):
+        for loja in lojas:
+            da_loja = sorted((r for r in notas if r["loja"] == loja and (tipo_de(r) == "pix") == pix),
+                             key=lambda r: (r["data_venda"], r["hora_venda"]))
+            ultimas[(loja, pix)] = _aba_loja(wb, loja, da_loja, periodo, pix)
+    _aba_resumo(resumo, lojas, ultimas, periodo, meta.get("origem_arquivo", ""),
+                gerado or dt.datetime.now(), com_pix)
     wb.save(destino)

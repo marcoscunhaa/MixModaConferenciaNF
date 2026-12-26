@@ -21,6 +21,7 @@ class NotasModel(QAbstractTableModel):
         super().__init__()
         self.linhas: list[dict[str, Any]] = []
         self.com_data = False
+        self.pix = False
 
     def definir(self, linhas: list[dict[str, Any]], com_data: bool) -> None:
         self.beginResetModel()
@@ -169,12 +170,19 @@ class TabelaNotas(QTableView):
         self._timer.timeout.connect(self._limpar_copiado)
 
     def ajustar_colunas(self) -> None:
-        """Em telas estreitas, esconde a hora para valor e autorizador não cortarem."""
+        """Pix mostra só check, valor e hora. No cartão, tela estreita esconde a hora."""
         com_data = self.modelo.com_data
+        pix = self.modelo.pix
+        for col in (COL_FUNCAO, COL_BANDEIRA, COL_AUT):
+            self.setColumnHidden(col, pix)
         self.setColumnWidth(COL_OK, 44)
         self.setColumnWidth(COL_FUNCAO, 56)
         self.setColumnWidth(COL_QUANDO, 92 if com_data else 52)
-        self.setColumnHidden(COL_QUANDO, self.width() < (540 if com_data else 450))
+        if pix:
+            self.setColumnHidden(COL_QUANDO, False)
+            self.setColumnWidth(COL_QUANDO, 140 if com_data else 100)
+        else:
+            self.setColumnHidden(COL_QUANDO, self.width() < (540 if com_data else 450))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

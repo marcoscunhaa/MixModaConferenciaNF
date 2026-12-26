@@ -3,15 +3,16 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from core import FINAIS, TIPOS, estatisticas, fmt_brl, plural
+from core import FINAIS, estatisticas, fmt_brl, plural, tipos_exibidos
 from ui import theme
 from ui.widgets import Anel, Barra, botao, cartao, texto
 
 
 class CartaoLoja(QFrame):
-    def __init__(self, loja: str, conferir) -> None:
+    def __init__(self, loja: str, conferir, com_pix: bool) -> None:
         super().__init__()
         self.setObjectName("cartao")
+        self.com_pix = com_pix
         cor = theme.COR_LOJA[loja]
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 20)
@@ -36,7 +37,11 @@ class CartaoLoja(QFrame):
 
     def atualizar(self, s: dict) -> None:
         self.valor.setText(fmt_brl(s["val"]))
-        self.notas.setText(f"{plural(s['qtd'], 'nota', 'notas')}, {s['ok']} já lançadas")
+        pix = s["pix"][0]
+        partes = f"{plural(s['qtd'], 'nota', 'notas')}"
+        if self.com_pix:
+            partes = f"{s['qtd'] - pix} no cartão e {pix} Pix"
+        self.notas.setText(f"{partes}, {s['ok']} já lançadas")
         self.barra.definir(s["pct"])
         if s["falta"]:
             self.falta.setStyleSheet(f"font-weight: 700; color: {theme.AMBAR};")
@@ -47,10 +52,12 @@ class CartaoLoja(QFrame):
 
 
 class PaginaResumo(QScrollArea):
-    def __init__(self, lojas_usuario: tuple[str, str], conferir, baixar) -> None:
+    def __init__(self, lojas_usuario: tuple[str, str], conferir, baixar, com_pix: bool = False) -> None:
         super().__init__()
         self.setWidgetResizable(True)
         self.lojas = lojas_usuario
+        self.com_pix = com_pix
+        self.tipos = tipos_exibidos(com_pix)
         miolo = QWidget()
         miolo.setObjectName("pagina")
         self.setWidget(miolo)
@@ -102,7 +109,7 @@ class PaginaResumo(QScrollArea):
 
         linha_lojas = QHBoxLayout()
         linha_lojas.setSpacing(18)
-        self.cartoes = {loja: CartaoLoja(loja, conferir) for loja in self.lojas}
+        self.cartoes = {loja: CartaoLoja(loja, conferir, com_pix) for loja in self.lojas}
         for c in self.cartoes.values():
             linha_lojas.addWidget(c, 1)
         lay.addLayout(linha_lojas)
@@ -114,7 +121,7 @@ class PaginaResumo(QScrollArea):
         grade.setVerticalSpacing(0)
         self.celulas: dict[tuple[int, int], object] = {}
         colunas = [*self.lojas, "Duas lojas"]
-        linhas = ["Forma de pagamento", *[nome for _, nome in TIPOS], "Total"]
+        linhas = ["Forma de pagamento", *[nome for _, nome in self.tipos], "Total"]
         for c, nome in enumerate(colunas):
             cor = theme.COR_LOJA.get(nome, theme.TINTA)
             cab = texto(nome, "", f"color: {cor}; font-weight: 700; padding: 10px 12px;"
@@ -149,13 +156,16 @@ class PaginaResumo(QScrollArea):
         por_loja = [estatisticas([r for r in linhas if r["loja"] == loja]) for loja in self.lojas]
         geral = estatisticas(linhas)
         self.total.setText(fmt_brl(geral["val"]))
-        self.total_qtd.setText(plural(geral["qtd"], "nota", "notas"))
+        pix_qtd, pix_val = geral["pix"]
+        self.total_qtd.setText(
+            f"{geral['qtd'] - pix_qtd} no cartão e {pix_qtd} Pix ({fmt_brl(pix_val)} em Pix)"
+            if self.com_pix else plural(geral["qtd"], "nota", "notas"))
         self.lancado.setText(f"Lançadas: {geral['ok']} ({fmt_brl(geral['ok_val'])})")
         self.pendente.setText(f"Faltam: {geral['falta']} ({fmt_brl(geral['falta_val'])})")
         self.anel.definir(geral["pct"])
         for loja, s in zip(self.lojas, por_loja):
             self.cartoes[loja].atualizar(s)
         for c, s in enumerate([*por_loja, geral]):
-            valores = [s[chave] for chave, _ in TIPOS] + [(s["qtd"], s["val"])]
+            valores = [s[chave] for chave, _ in self.tipos] + [(s["qtd"], s["val"])]
             for l, (qtd, val) in enumerate(valores, start=1):
                 self.celulas[(l, c)].setText(f"{plural(qtd, 'nota', 'notas')}    {fmt_brl(val)}")

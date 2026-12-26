@@ -124,6 +124,34 @@ class Usuarios(unittest.TestCase):
         self.assertEqual(tuple(r["loja"] for r in regs), USUARIOS["eliane"][1])
 
 
+class Pix(unittest.TestCase):
+    def ler(self, *linhas):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Extrato"])
+        ws.append(["data da venda", "hora da venda", "status da venda", "valor da venda atualizado",
+                   "modalidade", "meio de pagamento", "código da maquininha", "ID Transação"])
+        for linha in linhas:
+            ws.append([dt.date(2026, 12, 24), "10:00:00", *linha])
+        ignorados = []
+        with tempfile.TemporaryDirectory() as tmp:
+            wb.save(Path(tmp) / "r.xlsx")
+            return parse_rede_excel(Path(tmp) / "r.xlsx", dt.date.min, dt.date.max, ignorados), ignorados
+
+    def test_dois_pix_iguais_nao_se_confundem_e_contam_separado(self):
+        regs, ignorados = self.ler(("aprovada", 10, "pix", "maquininha", "SD389277", "A1"),
+                                   ("paga", 10, "pix", "maquininha", "SD389277", "A2"),
+                                   ("aprovada", 5, "débito", "maquininha", "SD389277", "-"))
+        self.assertEqual(len({r["tx_hash"] for r in regs}), 3)
+        s = estatisticas([{**r, "checked": 0} for r in regs])
+        self.assertEqual((s["pix"], s["deb"], s["1x"][0], ignorados), ((2, 20.0), (1, 5.0), 0, []))
+
+    def test_pix_que_nao_entra_e_avisado(self):
+        regs, ignorados = self.ler(("aprovada", 10, "pix", "pix", "-", "B1"),
+                                   ("cancelada", 10, "pix", "maquininha", "SD389277", "B2"))
+        self.assertEqual((regs, len(ignorados)), ([], 2))
+
+
 class PastaDeDados(unittest.TestCase):
     def test_exe_grava_ao_lado_do_executavel(self):
         with tempfile.TemporaryDirectory() as tmp:

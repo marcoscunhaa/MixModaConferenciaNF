@@ -79,10 +79,12 @@ class PainelLoja(QWidget):
         self.pilha.addWidget(self.vazio)
         lay.addLayout(self.pilha, 1)
 
-    def atualizar(self, todas: list[dict], visiveis: list[dict], com_data: bool) -> None:
+    def atualizar(self, todas: list[dict], visiveis: list[dict], com_data: bool, pix: bool) -> None:
         s = estatisticas(todas)
         self.valor.setText(fmt_brl(s["val"]))
-        self.status.setText(f"{plural(s['qtd'], 'nota', 'notas')}, {s['ok']} lançadas")
+        quantos = plural(s["qtd"], "Pix", "Pix") if pix else plural(s["qtd"], "nota", "notas")
+        self.status.setText(f"{quantos}, {s['ok']} {('lançado' if s['ok'] == 1 else 'lançados') if pix else ('lançada' if s['ok'] == 1 else 'lançadas')}")
+        self.tabela.modelo.pix = pix
         self.barra.definir(s["pct"])
 
         # Mantém rolagem e célula atual ao redesenhar depois de um check.
@@ -96,13 +98,13 @@ class PainelLoja(QWidget):
         self.tabela.verticalScrollBar().setValue(rolagem)
 
         if not visiveis:
-            self.vazio.setText("Sem vendas desta loja no período." if not todas
+            self.vazio.setText(("Sem Pix desta loja no período." if pix else "Sem vendas desta loja no período.") if not todas
                                else "Nenhuma nota com esses filtros.\nLimpe a busca ou escolha Todas.")
         self.pilha.setCurrentWidget(self.tabela if visiveis else self.vazio)
 
 
 class PaginaConferencia(QWidget):
-    def __init__(self, lojas: tuple[str, str]) -> None:
+    def __init__(self, lojas: tuple[str, str], com_pix: bool = False) -> None:
         super().__init__()
         self.setObjectName("pagina")
         self.linhas: list[dict] = []
@@ -121,6 +123,11 @@ class PaginaConferencia(QWidget):
         self.lojas = Filtros([("todas", "Duas lojas"), *[(loja, CURTO[loja]) for loja in lojas]])
         topo.addWidget(self.lojas, 0, Qt.AlignBottom)
         lay.addLayout(topo)
+
+        # Cartão e Pix são conferidos em listas separadas.
+        self.vista = Filtros([("cartao", "Cartões"), ("pix", "Pix")])
+        self.vista.setVisible(com_pix)
+        lay.addWidget(self.vista, 0, Qt.AlignLeft)
 
         self.busca = QLineEdit()
         self.busca.setPlaceholderText("Buscar por valor, autorizador ou bandeira (Ctrl+F)")
@@ -142,11 +149,12 @@ class PaginaConferencia(QWidget):
             paineis.addWidget(p, 1)
         lay.addLayout(paineis, 1)
 
-        lay.addWidget(texto("Clique no círculo para marcar a nota. Clique no valor ou no autorizador para copiar. "
-                            "No teclado: setas movem, espaço marca, Enter copia.", "suave"))
+        self.dica = texto("Clique no círculo para marcar a nota. Clique no valor ou no autorizador para copiar. "
+                            "No teclado: setas movem, espaço marca, Enter copia.", "suave")
+        lay.addWidget(self.dica)
 
         self.busca.textChanged.connect(self.filtrar)
-        for f in (self.lojas, self.situacao, self.tipo):
+        for f in (self.vista, self.lojas, self.situacao, self.tipo):
             f.mudou.connect(self.filtrar)
 
     def atualizar(self, linhas: list[dict], periodo: str, com_data: bool) -> None:
@@ -158,7 +166,7 @@ class PaginaConferencia(QWidget):
         situacao, tipo = self.situacao.valor(), self.tipo.valor()
         if situacao != "todas" and bool(rec["checked"]) != (situacao == "ok"):
             return False
-        if tipo != "todos" and tipo_de(rec) != tipo:
+        if tipo != "todos" and self.vista.valor() != "pix" and tipo_de(rec) != tipo:
             return False
         busca = self.busca.text().strip().lower()
         if not busca:
@@ -166,13 +174,23 @@ class PaginaConferencia(QWidget):
         valor = float(rec["valor"])
         alvo = " ".join([
             fmt_brl(valor), f"{valor:.2f}", f"{valor:.2f}".replace(".", ","),
-            str(rec["autorizador"]), _normalize_autorizador(rec["autorizador"]), str(rec["bandeira"]),
+            str(rec["hora_venda"])[:5], str(rec["autorizador"]), _normalize_autorizador(rec["autorizador"]), str(rec["bandeira"]),
         ]).lower()
         return busca in alvo
 
     def filtrar(self) -> None:
         escolha = self.lojas.valor()
+        pix = self.vista.valor() == "pix"
+        self.tipo.setVisible(not pix)
+        campos = "no valor" if pix else "no valor ou no autorizador"
+        self.dica.setText(f"Clique no círculo para marcar a nota. Clique {campos} para copiar. "
+                          "No teclado: setas movem, espaço marca, Enter copia.")
+        self.busca.setPlaceholderText("Buscar Pix por valor ou horário (Ctrl+F)" if pix
+                                      else "Buscar por valor, autorizador ou bandeira (Ctrl+F)")
+        total_pix = sum(1 for r in self.linhas if tipo_de(r) == "pix")
+        self.vista.botoes["pix"].setText(f"Pix ({total_pix})")
+        self.vista.botoes["cartao"].setText(f"Cartões ({len(self.linhas) - total_pix})")
         for p in self.paineis:
             p.setVisible(escolha in ("todas", p.loja))
-            todas = [r for r in self.linhas if r["loja"] == p.loja]
-            p.atualizar(todas, [r for r in todas if self._passa(r)], self.com_data)
+            todas = [r for r in self.linhas if r["loja"] == p.loja and (tipo_de(r) == "pix") == pix]
+            p.atualizar(todas, [r for r in todas if self._passa(r)], self.com_data, pix)
