@@ -10,13 +10,14 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import fmt_periodo, plural
+from core import FINAIS, USUARIOS, fmt_periodo, plural
 from database import (
-    ensure_sql_exists, get_checked_map, load_from_sql,
+    ensure_sql_exists, get_checked_map, get_meta, load_from_sql,
     replace_notas_preserving_checks, set_checked,
 )
 from exportar import exportar_conferencia, nome_sugerido
 from parser import parse_rede_excel
+from ui.boas_vindas import PaginaBoasVindas
 from ui.conferencia import PaginaConferencia
 from ui.dialogo_periodo import DialogoPeriodo
 from ui.inicio import PaginaInicio
@@ -32,34 +33,34 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
 
         ensure_sql_exists()
-        self.conn, self.meta = load_from_sql()
+        self.conn, _ = load_from_sql()
+        self.usuario = ""
+        self.lojas: tuple[str, str] = ()
+        self.meta: dict[str, str] = {}
 
         raiz = QWidget()
         self.setCentralWidget(raiz)
         lay = QHBoxLayout(raiz)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self._menu())
+        self.menu = self._menu()
+        lay.addWidget(self.menu)
 
         self.paginas = QStackedWidget()
+        self.boas_vindas = PaginaBoasVindas(self.entrar)
         self.inicio = PaginaInicio(self.carregar, self.abrir_ultima)
-        self.resumo = PaginaResumo(self.conferir_loja, self.baixar_planilha)
-        self.conferencia = PaginaConferencia()
-        for p in (self.inicio, self.resumo, self.conferencia):
-            self.paginas.addWidget(p)
+        self.paginas.addWidget(self.boas_vindas)
+        self.paginas.addWidget(self.inicio)
+        self.resumo = self.conferencia = None
         lay.addWidget(self.paginas, 1)
 
         self.aviso = Aviso(raiz)
-        for painel in self.conferencia.paineis:
-            painel.tabela.alternar.connect(self.marcar)
-            painel.tabela.copiou.connect(self.aviso.mostrar)
 
         QShortcut(QKeySequence.Open, self, activated=self.carregar)
         QShortcut(QKeySequence.Save, self, activated=self.baixar_planilha)
         QShortcut(QKeySequence.Find, self, activated=self._focar_busca)
 
-        self._atualizar()
-        self.ir(self.inicio)
+        self.trocar_usuario()
 
     def _menu(self) -> QWidget:
         menu = QWidget()
@@ -73,12 +74,16 @@ class MainWindow(QMainWindow):
         lay.addSpacing(6)
         lay.addWidget(texto("Mix Moda", "", "font-size: 22px; font-weight: 700;"))
         lay.addWidget(texto("Conferência de notas", "menuSuave"))
-        lay.addSpacing(22)
+        lay.addSpacing(16)
+        self.quem = texto("", "", "font-size: 15px; font-weight: 700;")
+        lay.addWidget(self.quem)
+        lay.addWidget(botao("Trocar usuário", "nav", self.trocar_usuario))
+        lay.addSpacing(10)
 
         self.grupo_nav = QButtonGroup(self)
         self.navs = []
         for i, rotulo in enumerate(("Início", "Resumo", "Conferir notas")):
-            b = botao(rotulo, "nav", lambda i=i: self.ir(self.paginas.widget(i)))
+            b = botao(rotulo, "nav", lambda i=i: self.ir((self.inicio, self.resumo, self.conferencia)[i]))
             b.setCheckable(True)
             self.grupo_nav.addButton(b)
             self.navs.append(b)
@@ -94,22 +99,54 @@ class MainWindow(QMainWindow):
         lay.addWidget(salvo)
         return menu
 
+    # ---------- usuário ----------
+    def trocar_usuario(self) -> None:
+        self.usuario = ""
+        self.menu.hide()
+        self.aviso.hide()
+        self.paginas.setCurrentWidget(self.boas_vindas)
+
+    def entrar(self, usuario: str) -> None:
+        nome, lojas = USUARIOS[usuario]
+        self.usuario, self.lojas = usuario, lojas
+        self.meta = get_meta(self.conn, usuario)
+
+        # Resumo e conferência são montados com as lojas de quem entrou.
+        for pagina in (self.resumo, self.conferencia):
+            if pagina is not None:
+                self.paginas.removeWidget(pagina)
+                pagina.deleteLater()
+        self.resumo = PaginaResumo(lojas, self.conferir_loja, self.baixar_planilha)
+        self.conferencia = PaginaConferencia(lojas)
+        self.paginas.addWidget(self.resumo)
+        self.paginas.addWidget(self.conferencia)
+        for painel in self.conferencia.paineis:
+            painel.tabela.alternar.connect(self.marcar)
+            painel.tabela.copiou.connect(self.aviso.mostrar)
+
+        self.quem.setText(nome)
+        self.inicio.apresentar(nome, lojas)
+        self.menu.show()
+        self._atualizar()
+        self.ir(self.inicio)
+
     # ---------- navegação ----------
     def ir(self, pagina: QWidget) -> None:
         self.paginas.setCurrentWidget(pagina)
-        self.navs[self.paginas.indexOf(pagina)].setChecked(True)
+        self.navs[(self.inicio, self.resumo, self.conferencia).index(pagina)].setChecked(True)
 
     def conferir_loja(self, loja: str) -> None:
         self.conferencia.lojas.escolher(loja)
         self.ir(self.conferencia)
 
     def abrir_ultima(self) -> None:
-        self.conn, self.meta = load_from_sql()
+        self.conn, _ = load_from_sql()
+        self.meta = get_meta(self.conn, self.usuario)
         self._atualizar()
         self.ir(self.conferencia)
 
     def _focar_busca(self) -> None:
-        if self._linhas():
+        if self.usuario and self._linhas():
             self.ir(self.conferencia)
             self.conferencia.busca.setFocus()
             self.conferencia.busca.selectAll()
@@ -117,7 +154,9 @@ class MainWindow(QMainWindow):
     # ---------- dados ----------
     def _linhas(self) -> list[dict]:
         cur = self.conn.execute(
-            "SELECT * FROM notas ORDER BY checked ASC, data_venda DESC, hora_venda DESC"
+            "SELECT * FROM notas WHERE loja IN (?, ?) "
+            "ORDER BY checked ASC, data_venda DESC, hora_venda DESC",
+            self.lojas,
         )
         return [dict(r) for r in cur.fetchall()]
 
@@ -134,7 +173,7 @@ class MainWindow(QMainWindow):
 
     def marcar(self, tx_hash: str, checked: int) -> None:
         try:
-            set_checked(self.conn, tx_hash, checked, self.meta)
+            set_checked(self.conn, tx_hash, checked)
         except OSError as erro:
             QMessageBox.critical(self, "Não foi possível salvar",
                                  f"O arquivo .sql não pôde ser gravado.\nFeche programas que o estejam usando.\n\n{erro}")
@@ -142,6 +181,8 @@ class MainWindow(QMainWindow):
         self.aviso.mostrar("Nota marcada como lançada" if checked else "Marcação removida")
 
     def carregar(self) -> None:
+        if not self.usuario:
+            return
         caminho, _ = QFileDialog.getOpenFileName(self, "Relatório da Rede", "", "Planilhas Excel (*.xlsx)")
         if not caminho:
             return
@@ -151,14 +192,18 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Não consegui ler o arquivo",
                                  f"Confira se é um .xlsx da Rede e se ele não está aberto no Excel.\n\n{erro}")
             return
+        registros = [r for r in registros if r["loja"] in self.lojas]
         if not registros:
-            QMessageBox.warning(self, "Nenhuma venda encontrada",
-                                "Não há vendas aprovadas das máquinas 9315 ou 9310 neste arquivo. "
-                                "A conferência atual foi mantida.")
+            finais = " ou ".join(FINAIS[loja] for loja in self.lojas)
+            QMessageBox.warning(
+                self, "Nenhuma venda das suas lojas",
+                f"Não há vendas aprovadas das máquinas {finais} neste arquivo. "
+                "Confira se este é o seu relatório. A conferência atual foi mantida.",
+            )
             return
 
         arquivo = Path(caminho).name
-        dialogo = DialogoPeriodo(registros, arquivo, self)
+        dialogo = DialogoPeriodo(registros, self.lojas, arquivo, self)
         if dialogo.exec() != QDialog.Accepted:
             return
         self.importar(dialogo.selecionados(), *dialogo.periodo(), arquivo)
@@ -166,7 +211,7 @@ class MainWindow(QMainWindow):
     def importar(self, registros: list[dict], ini: dt.date, fim: dt.date, arquivo: str) -> None:
         self.meta.update(periodo_inicio=ini.isoformat(), periodo_fim=fim.isoformat(), origem_arquivo=arquivo)
         replace_notas_preserving_checks(
-            self.conn, registros, get_checked_map(self.conn),
+            self.conn, registros, get_checked_map(self.conn), self.usuario,
             self.meta["periodo_inicio"], self.meta["periodo_fim"], arquivo,
         )
         self.conferencia.busca.clear()
@@ -177,20 +222,22 @@ class MainWindow(QMainWindow):
         self.aviso.mostrar(f"{plural(len(registros), 'nota carregada', 'notas carregadas')}")
 
     def baixar_planilha(self) -> None:
+        if not self.usuario:
+            return
         linhas = self._linhas()
         if not linhas:
             return
         pasta = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or str(Path.home())
         caminho, _ = QFileDialog.getSaveFileName(
             self, "Salvar planilha da conferência",
-            str(Path(pasta) / nome_sugerido(self.meta)), "Planilha Excel (*.xlsx)",
+            str(Path(pasta) / nome_sugerido(self.meta, USUARIOS[self.usuario][0])), "Planilha Excel (*.xlsx)",
         )
         if not caminho:
             return
         if not caminho.lower().endswith(".xlsx"):
             caminho += ".xlsx"
         try:
-            exportar_conferencia(caminho, linhas, self.meta)
+            exportar_conferencia(caminho, linhas, self.meta, lojas=self.lojas)
         except OSError as erro:
             QMessageBox.critical(self, "Não foi possível salvar a planilha",
                                  f"Se ela já estiver aberta no Excel, feche e tente de novo.\n\n{erro}")

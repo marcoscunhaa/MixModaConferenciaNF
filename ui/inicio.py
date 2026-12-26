@@ -17,9 +17,9 @@ class PaginaInicio(QWidget):
         fora.addStretch(1)
         fora.addWidget(logo(88), 0, Qt.AlignHCenter)
         fora.addSpacing(10)
-        titulo = texto("Conferência de notas", "titulo", "font-size: 32px;")
-        sub = texto("Vendas da Rede contra as notas fiscais das duas lojas.", "suave", "font-size: 15px;")
-        for w in (titulo, sub):
+        self.titulo = texto("Conferência de notas", "titulo", "font-size: 32px;")
+        self.sub = texto("", "suave", "font-size: 15px;")
+        for w in (self.titulo, self.sub):
             w.setAlignment(Qt.AlignCenter)
             fora.addWidget(w)
         fora.addSpacing(28)
@@ -55,6 +55,10 @@ class PaginaInicio(QWidget):
         linha.addStretch()
         fora.addLayout(linha)
         fora.addStretch(2)
+
+    def apresentar(self, nome: str, lojas: tuple[str, str]) -> None:
+        self.titulo.setText(f"Olá, {nome}")
+        self.sub.setText(f"Suas lojas: {lojas[0]} e {lojas[1]}. Carregue um relatório ou abra o último.")
 
     def atualizar(self, linhas: list[dict], meta: dict[str, str]) -> None:
         tem = bool(linhas)

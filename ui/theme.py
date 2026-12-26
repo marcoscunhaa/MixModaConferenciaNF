@@ -20,7 +20,12 @@ AMBAR = "#B86E00"      # falta lançar
 SETA = (Path(__file__).parent / "seta.svg").as_posix()
 LOGO = (Path(__file__).parent / "logo.ico").as_posix()
 
-COR_LOJA = {"Loja Sapiranga": AZUL, "Loja Palmeiras": MAGENTA}
+COR_LOJA = {
+    "Loja Sapiranga": AZUL,
+    "Loja Palmeiras": MAGENTA,
+    "Mix Cosméticos": "#8E24AA",
+    "Loja Sítio São João": "#00708F",
+}
 COR_TIPO = {
     "deb": ("#00706B", "#D5F5F1"),
     "1x": ("#5B2BD6", "#ECE4FF"),

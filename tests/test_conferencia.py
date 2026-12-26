@@ -1,3 +1,4 @@
+import datetime as dt
 import sys
 import tempfile
 import unittest
@@ -7,8 +8,9 @@ from unittest import mock
 import openpyxl
 
 import database
-from core import estatisticas
+from core import USUARIOS, estatisticas, saudacao
 from exportar import exportar_conferencia
+from parser import parse_rede_excel
 
 
 def nota(n, data="2026-12-24", funcao="deb"):
@@ -34,7 +36,7 @@ class Historico(unittest.TestCase):
 
     def carregar(self, notas):
         database.replace_notas_preserving_checks(
-            self.conn, notas, database.get_checked_map(self.conn), "", "", "x.xlsx")
+            self.conn, notas, database.get_checked_map(self.conn), "marcos", "", "", "x.xlsx")
 
     def marcada(self):
         return self.conn.execute("SELECT checked FROM notas").fetchone()[0]
@@ -42,17 +44,30 @@ class Historico(unittest.TestCase):
     def test_check_sobrevive_a_outro_periodo_e_reabertura(self):
         a, b = nota(1), nota(2, "2026-12-23")
         self.carregar([a])
-        database.set_checked(self.conn, a["tx_hash"], 1, {})
+        database.set_checked(self.conn, a["tx_hash"], 1)
         self.carregar([b])
         self.conn, _ = database.load_from_sql()
         self.carregar([a])
         self.assertEqual(self.marcada(), 1)
 
+    def test_cada_usuario_guarda_o_proprio_ultimo_relatorio(self):
+        a = nota(1)
+        e = {**nota(2), "loja": "Mix Cosméticos", "maquina_final": "9277"}
+        e["tx_hash"] = database.make_tx_hash(e)
+        salvar = database.replace_notas_preserving_checks
+        salvar(self.conn, [a], {}, "marcos", "2026-12-24", "2026-12-24", "marcos.xlsx")
+        salvar(self.conn, [e], {}, "eliane", "2026-12-23", "2026-12-23", "eliane.xlsx")
+        self.conn, _ = database.load_from_sql()
+        lojas = {r["loja"] for r in self.conn.execute("SELECT loja FROM notas")}
+        self.assertEqual(lojas, {"Loja Sapiranga", "Mix Cosméticos"})
+        self.assertEqual(database.get_meta(self.conn, "marcos")["origem_arquivo"], "marcos.xlsx")
+        self.assertEqual(database.get_meta(self.conn, "eliane")["origem_arquivo"], "eliane.xlsx")
+
     def test_desmarcar_remove_do_historico(self):
         a = nota(1)
         self.carregar([a])
-        database.set_checked(self.conn, a["tx_hash"], 1, {})
-        database.set_checked(self.conn, a["tx_hash"], 0, {})
+        database.set_checked(self.conn, a["tx_hash"], 1)
+        database.set_checked(self.conn, a["tx_hash"], 0)
         self.carregar([a])
         self.assertEqual(self.marcada(), 0)
 
@@ -87,6 +102,26 @@ class Planilha(unittest.TestCase):
             self.assertEqual((ws["A5"].value, ws["D5"].value, ws["G5"].value), ("Lançada", 11.0, "087392"))
             self.assertEqual((ws["G6"].value, ws["G6"].data_type), ("=1+1", "s"))
             wb.close()
+
+
+class Usuarios(unittest.TestCase):
+    def test_saudacao_pelo_horario(self):
+        casos = {4: "Boa noite", 5: "Bom dia", 11: "Bom dia", 12: "Boa tarde", 17: "Boa tarde", 18: "Boa noite"}
+        for hora, esperado in casos.items():
+            self.assertEqual(saudacao(hora), esperado, hora)
+
+    def test_maquinas_da_eliane(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Extrato"])
+        ws.append(["data da venda", "status da venda", "valor da venda atualizado",
+                   "modalidade", "código da maquininha"])
+        ws.append([dt.date(2026, 12, 24), "aprovada", 10, "débito", "SD389277"])
+        ws.append([dt.date(2026, 12, 24), "aprovada", 20, "débito", "SD389304"])
+        with tempfile.TemporaryDirectory() as tmp:
+            wb.save(Path(tmp) / "r.xlsx")
+            regs = parse_rede_excel(Path(tmp) / "r.xlsx", dt.date.min, dt.date.max)
+        self.assertEqual(tuple(r["loja"] for r in regs), USUARIOS["eliane"][1])
 
 
 class PastaDeDados(unittest.TestCase):

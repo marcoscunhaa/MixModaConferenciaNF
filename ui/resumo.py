@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from core import FINAIS, LOJAS, TIPOS, estatisticas, fmt_brl, plural
+from core import FINAIS, TIPOS, estatisticas, fmt_brl, plural
 from ui import theme
 from ui.widgets import Anel, Barra, botao, cartao, texto
 
@@ -47,9 +47,10 @@ class CartaoLoja(QFrame):
 
 
 class PaginaResumo(QScrollArea):
-    def __init__(self, conferir, baixar) -> None:
+    def __init__(self, lojas_usuario: tuple[str, str], conferir, baixar) -> None:
         super().__init__()
         self.setWidgetResizable(True)
+        self.lojas = lojas_usuario
         miolo = QWidget()
         miolo.setObjectName("pagina")
         self.setWidget(miolo)
@@ -99,12 +100,12 @@ class PaginaResumo(QScrollArea):
         d.addWidget(self.anel)
         lay.addWidget(destaque)
 
-        lojas = QHBoxLayout()
-        lojas.setSpacing(18)
-        self.cartoes = {loja: CartaoLoja(loja, conferir) for loja in LOJAS}
+        linha_lojas = QHBoxLayout()
+        linha_lojas.setSpacing(18)
+        self.cartoes = {loja: CartaoLoja(loja, conferir) for loja in self.lojas}
         for c in self.cartoes.values():
-            lojas.addWidget(c, 1)
-        lay.addLayout(lojas)
+            linha_lojas.addWidget(c, 1)
+        lay.addLayout(linha_lojas)
 
         quadro, q = cartao(22)
         q.addWidget(texto("Quantas notas e quanto em cada forma de pagamento", "secao"))
@@ -112,7 +113,7 @@ class PaginaResumo(QScrollArea):
         grade.setHorizontalSpacing(0)
         grade.setVerticalSpacing(0)
         self.celulas: dict[tuple[int, int], object] = {}
-        colunas = [*LOJAS, "Duas lojas"]
+        colunas = [*self.lojas, "Duas lojas"]
         linhas = ["Forma de pagamento", *[nome for _, nome in TIPOS], "Total"]
         for c, nome in enumerate(colunas):
             cor = theme.COR_LOJA.get(nome, theme.TINTA)
@@ -145,14 +146,14 @@ class PaginaResumo(QScrollArea):
 
     def atualizar(self, linhas: list[dict], periodo: str, arquivo: str) -> None:
         self.sub.setText(f"{periodo}. Arquivo: {arquivo or 'nenhum'}")
-        por_loja = [estatisticas([r for r in linhas if r["loja"] == loja]) for loja in LOJAS]
+        por_loja = [estatisticas([r for r in linhas if r["loja"] == loja]) for loja in self.lojas]
         geral = estatisticas(linhas)
         self.total.setText(fmt_brl(geral["val"]))
         self.total_qtd.setText(plural(geral["qtd"], "nota", "notas"))
         self.lancado.setText(f"Lançadas: {geral['ok']} ({fmt_brl(geral['ok_val'])})")
         self.pendente.setText(f"Faltam: {geral['falta']} ({fmt_brl(geral['falta_val'])})")
         self.anel.definir(geral["pct"])
-        for loja, s in zip(LOJAS, por_loja):
+        for loja, s in zip(self.lojas, por_loja):
             self.cartoes[loja].atualizar(s)
         for c, s in enumerate([*por_loja, geral]):
             valores = [s[chave] for chave, _ in TIPOS] + [(s["qtd"], s["val"])]

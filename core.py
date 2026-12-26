@@ -4,9 +4,29 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-LOJAS = ("Loja Sapiranga", "Loja Palmeiras")
-FINAIS = {"Loja Sapiranga": "9315", "Loja Palmeiras": "9310"}
+# loja -> (final do código da maquininha, nome curto)
+LOJAS_INFO = {
+    "Loja Sapiranga": ("9315", "Sapiranga"),
+    "Loja Palmeiras": ("9310", "Palmeiras"),
+    "Mix Cosméticos": ("9277", "Mix Cosméticos"),
+    "Loja Sítio São João": ("9304", "Sítio São João"),
+}
+FINAIS = {loja: final for loja, (final, _) in LOJAS_INFO.items()}
+CURTO = {loja: curto for loja, (_, curto) in LOJAS_INFO.items()}
+USUARIOS = {
+    "marcos": ("Marcos", ("Loja Sapiranga", "Loja Palmeiras")),
+    "eliane": ("Eliane", ("Mix Cosméticos", "Loja Sítio São João")),
+}
 TIPOS = (("deb", "Débito"), ("1x", "Crédito à vista"), ("parc", "Crédito parcelado"))
+
+
+def saudacao(hora: int) -> str:
+    """Bom dia das 5h às 11h59, boa tarde até 17h59 e boa noite no restante."""
+    if 5 <= hora < 12:
+        return "Bom dia"
+    if 12 <= hora < 18:
+        return "Boa tarde"
+    return "Boa noite"
 
 
 def fmt_brl(value: float) -> str:

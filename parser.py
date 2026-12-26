@@ -6,10 +6,9 @@ from typing import Any
 
 import openpyxl
 
-LOJA_POR_MAQUINA = {
-    "9315": "Loja Sapiranga",
-    "9310": "Loja Palmeiras",
-}
+from core import FINAIS
+
+LOJA_POR_MAQUINA = {final: loja for loja, final in FINAIS.items()}
 
 import unicodedata
 

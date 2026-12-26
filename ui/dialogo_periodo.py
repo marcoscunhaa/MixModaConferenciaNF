@@ -5,18 +5,19 @@ import datetime as dt
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QDateEdit, QDialog, QHBoxLayout, QVBoxLayout
 
-from core import LOJAS, estatisticas, fmt_brl, fmt_periodo, plural
+from core import estatisticas, fmt_brl, fmt_periodo, plural
 from ui.widgets import botao, cartao, texto
 
 
 class DialogoPeriodo(QDialog):
     """Depois de escolher o arquivo: quais dias conferir, com prévia."""
 
-    def __init__(self, registros: list[dict], arquivo: str, pai=None) -> None:
+    def __init__(self, registros: list[dict], lojas: tuple[str, str], arquivo: str, pai=None) -> None:
         super().__init__(pai)
         self.setWindowTitle("Escolher dias")
         self.setMinimumWidth(480)
         self.registros = registros
+        self.lojas = lojas
         datas = sorted(r["data_venda"] for r in registros)
         primeiro, ultimo = (QDate.fromString(d, "yyyy-MM-dd") for d in (datas[0], datas[-1]))
 
@@ -80,7 +81,7 @@ class DialogoPeriodo(QDialog):
             self.previa.setText("Nenhuma venda nesses dias. Ajuste as datas.")
             return
         linhas = []
-        for loja in LOJAS:
+        for loja in self.lojas:
             s = estatisticas([{**r, "checked": 0} for r in sel if r["loja"] == loja])
             linhas.append(f"{loja}: {plural(s['qtd'], 'nota', 'notas')}, {fmt_brl(s['val'])}")
         self.previa.setText("\n".join(linhas))

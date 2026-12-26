@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLineEdit, QStackedLayout, QVBoxLayout, QWidget
 
-from core import FINAIS, LOJAS, estatisticas, fmt_brl, plural, tipo_de
+from core import CURTO, FINAIS, estatisticas, fmt_brl, plural, tipo_de
 from parser import _normalize_autorizador
 from ui import theme
 from ui.tabela import TabelaNotas
@@ -102,7 +102,7 @@ class PainelLoja(QWidget):
 
 
 class PaginaConferencia(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, lojas: tuple[str, str]) -> None:
         super().__init__()
         self.setObjectName("pagina")
         self.linhas: list[dict] = []
@@ -118,7 +118,7 @@ class PaginaConferencia(QWidget):
         titulos.addWidget(self.sub)
         topo.addLayout(titulos)
         topo.addStretch()
-        self.lojas = Filtros([("todas", "Duas lojas"), (LOJAS[0], "Sapiranga"), (LOJAS[1], "Palmeiras")])
+        self.lojas = Filtros([("todas", "Duas lojas"), *[(loja, CURTO[loja]) for loja in lojas]])
         topo.addWidget(self.lojas, 0, Qt.AlignBottom)
         lay.addLayout(topo)
 
@@ -137,7 +137,7 @@ class PaginaConferencia(QWidget):
 
         paineis = QHBoxLayout()
         paineis.setSpacing(14)
-        self.paineis = [PainelLoja(loja) for loja in LOJAS]
+        self.paineis = [PainelLoja(loja) for loja in lojas]
         for p in self.paineis:
             paineis.addWidget(p, 1)
         lay.addLayout(paineis, 1)

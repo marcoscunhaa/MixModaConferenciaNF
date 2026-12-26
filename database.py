@@ -9,6 +9,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from core import USUARIOS
+
 def _pasta_de_dados() -> Path:
     """Onde fica o .sql: ao lado do .exe quando empacotado, ou ao lado do código.
 
@@ -55,7 +57,20 @@ def save_history(hashes: set[str]) -> None:
     tmp.replace(_history_file())
 
 
-def set_checked(conn: sqlite3.Connection, tx_hash: str, checked: int, meta: dict[str, str]) -> None:
+CAMPOS_META = ("periodo_inicio", "periodo_fim", "origem_arquivo")
+
+
+def _chave_meta(usuario: str, campo: str) -> str:
+    # O Marcos usa as chaves sem prefixo, como nos .sql já gravados.
+    return campo if usuario == "marcos" else f"{usuario}.{campo}"
+
+
+def get_meta(conn: sqlite3.Connection, usuario: str) -> dict[str, str]:
+    todas = {r["chave"]: r["valor"] for r in conn.execute("SELECT chave, valor FROM meta")}
+    return {c: todas.get(_chave_meta(usuario, c), "") for c in CAMPOS_META}
+
+
+def set_checked(conn: sqlite3.Connection, tx_hash: str, checked: int) -> None:
     conn.execute(
         "UPDATE notas SET checked = ?, updated_at = datetime('now', 'localtime') WHERE tx_hash = ?",
         (checked, tx_hash),
@@ -67,12 +82,7 @@ def set_checked(conn: sqlite3.Connection, tx_hash: str, checked: int, meta: dict
     else:
         history.discard(tx_hash)
     save_history(history)
-    save_sql_dump(
-        conn,
-        meta.get("periodo_inicio", ""),
-        meta.get("periodo_fim", ""),
-        meta.get("origem_arquivo", ""),
-    )
+    save_sql_dump(conn)
 
 
 def make_tx_hash(record: dict[str, Any]) -> str:
@@ -135,17 +145,12 @@ def ensure_sql_exists() -> Path:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not SQL_FILE.exists():
         conn = _build_memory_db()
-        save_sql_dump(conn, periodo_inicio="", periodo_fim="", origem_arquivo="")
+        save_sql_dump(conn)
         conn.close()
     return SQL_FILE
 
 
-def export_sql_text(
-    conn: sqlite3.Connection,
-    periodo_inicio: str = "",
-    periodo_fim: str = "",
-    origem_arquivo: str = "",
-) -> str:
+def export_sql_text(conn: sqlite3.Connection) -> str:
     lines = [
         "-- Conferencia de Notas - Dump SQL (auto-gerado e sobrescrito)",
         "BEGIN TRANSACTION;",
@@ -174,13 +179,10 @@ def export_sql_text(
         );""",
     ]
 
-    meta_rows = [
-        ("periodo_inicio", periodo_inicio),
-        ("periodo_fim", periodo_fim),
-        ("origem_arquivo", origem_arquivo),
-    ]
-    for k, v in meta_rows:
-        lines.append(f"INSERT INTO meta (chave, valor) VALUES ({_sql_quote(k)}, {_sql_quote(v)});")
+    for row in conn.execute("SELECT chave, valor FROM meta ORDER BY chave").fetchall():
+        lines.append(
+            f"INSERT INTO meta (chave, valor) VALUES ({_sql_quote(row['chave'])}, {_sql_quote(row['valor'])});"
+        )
 
     cur = conn.execute("SELECT * FROM notas ORDER BY loja, data_venda DESC, hora_venda DESC")
     cols = [d[0] for d in cur.description]
@@ -193,14 +195,9 @@ def export_sql_text(
     return "\n".join(lines) + "\n"
 
 
-def save_sql_dump(
-    conn: sqlite3.Connection,
-    periodo_inicio: str = "",
-    periodo_fim: str = "",
-    origem_arquivo: str = "",
-) -> None:
+def save_sql_dump(conn: sqlite3.Connection) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    sql_text = export_sql_text(conn, periodo_inicio, periodo_fim, origem_arquivo)
+    sql_text = export_sql_text(conn)
     tmp_path = SQL_FILE.with_suffix(".sql.tmp")
     tmp_path.write_text(sql_text, encoding="utf-8")
     tmp_path.replace(SQL_FILE)
@@ -257,13 +254,18 @@ def replace_notas_preserving_checks(
     conn: sqlite3.Connection,
     records: list[dict[str, Any]],
     checked_map: dict[str, int],
+    usuario: str,
     periodo_inicio: str,
     periodo_fim: str,
     origem_arquivo: str,
 ) -> None:
     # Grava o histórico antes de apagar, para não perder checks de outros períodos.
     save_history({h for h, ok in checked_map.items() if ok})
-    conn.execute("DELETE FROM notas")
+    _, lojas = USUARIOS[usuario]
+    conn.execute(f"DELETE FROM notas WHERE loja IN ({','.join('?' * len(lojas))})", lojas)
+    for campo, valor in zip(CAMPOS_META, (periodo_inicio, periodo_fim, origem_arquivo)):
+        conn.execute("INSERT OR REPLACE INTO meta (chave, valor) VALUES (?, ?)",
+                     (_chave_meta(usuario, campo), valor))
     for rec in records:
         tx_hash = rec["tx_hash"]
         checked = 1 if checked_map.get(tx_hash, 0) else 0
@@ -293,4 +295,4 @@ def replace_notas_preserving_checks(
             ),
         )
     conn.commit()
-    save_sql_dump(conn, periodo_inicio, periodo_fim, origem_arquivo)
+    save_sql_dump(conn)

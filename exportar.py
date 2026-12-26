@@ -13,24 +13,24 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from core import FINAIS, LOJAS, TIPOS, fmt_periodo, tipo_de
+from core import CURTO, FINAIS, TIPOS, USUARIOS, fmt_periodo, tipo_de
 from parser import _normalize_autorizador
 
 TINTA, SUAVE, LINHA, FAIXA = "1D1240", "6B6490", "E4E0F2", "F4F2FB"
 VERDE, VERDE_CLARO, AMBAR, AMBAR_CLARO = "00875F", "E0F7EE", "8A5200", "FFF1D6"
-COR_LOJA = {"Loja Sapiranga": "2456F5", "Loja Palmeiras": "D91A7F"}
-ABA = {"Loja Sapiranga": "Sapiranga", "Loja Palmeiras": "Palmeiras"}
+COR_LOJA = {"Loja Sapiranga": "2456F5", "Loja Palmeiras": "D91A7F",
+            "Mix Cosméticos": "8E24AA", "Loja Sítio São João": "00708F"}
 
 MOEDA = 'R$ #,##0.00;-R$ #,##0.00;R$ 0,00'
 LANCADA, PENDENTE = "Lançada", "Falta lançar"
 PRIMEIRA = 5  # primeira linha de notas nas abas das lojas
 
 
-def nome_sugerido(meta: dict[str, str]) -> str:
+def nome_sugerido(meta: dict[str, str], nome: str = "MixModa") -> str:
     ini, fim = (meta.get(k, "") for k in ("periodo_inicio", "periodo_fim"))
     br = lambda iso: "-".join(reversed(iso.split("-")))
     partes = [br(ini)] if ini == fim else [br(ini), "a", br(fim)]
-    return "_".join(["Conferencia_MixModa", *[p for p in partes if p]]) + ".xlsx"
+    return "_".join([f"Conferencia_{nome}", *[p for p in partes if p]]) + ".xlsx"
 
 
 def _cel(ws, ref: str, valor: Any, *, tam=11, cor=TINTA, negrito=False, fundo=None,
@@ -68,7 +68,7 @@ def _pagina(ws, paisagem: bool) -> None:
 
 def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
     """Cria a aba da loja e devolve a última linha de notas."""
-    ws = wb.create_sheet(ABA[loja])
+    ws = wb.create_sheet(CURTO[loja])
     cor = COR_LOJA[loja]
     ws.sheet_properties.tabColor = cor
     _pagina(ws, paisagem=False)
@@ -126,7 +126,7 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
     return ultima
 
 
-def _aba_resumo(ws, ultimas: dict[str, int], periodo: str, arquivo: str, gerado: dt.datetime) -> None:
+def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict[str, int], periodo: str, arquivo: str, gerado: dt.datetime) -> None:
     ws.title = "Resumo"
     ws.sheet_properties.tabColor = TINTA
     _pagina(ws, paisagem=True)
@@ -135,10 +135,10 @@ def _aba_resumo(ws, ultimas: dict[str, int], periodo: str, arquivo: str, gerado:
         ws.column_dimensions[letra].width = largura
 
     def col(loja: str, letra: str) -> str:
-        return f"{ABA[loja]}!${letra}${PRIMEIRA}:${letra}${ultimas[loja]}"
+        return f"'{CURTO[loja]}'!${letra}${PRIMEIRA}:${letra}${ultimas[loja]}"
 
     def nas_duas(modelo) -> str:
-        return "=" + "+".join(modelo(loja) for loja in LOJAS)
+        return "=" + "+".join(modelo(loja) for loja in lojas)
 
     _faixa(ws, 1, "G", "Mix Moda | Conferência de notas", TINTA, tam=20, altura=38)
     _faixa(ws, 2, "G", f"{periodo}   |   Arquivo: {arquivo or '-'}   |   Gerado em {gerado:%d/%m/%Y %H:%M}",
@@ -164,7 +164,7 @@ def _aba_resumo(ws, ultimas: dict[str, int], periodo: str, arquivo: str, gerado:
     # Quadro por forma de pagamento.
     _cel(ws, "A7", "Por forma de pagamento", tam=14, negrito=True)
     ws.row_dimensions[7].height = 24
-    grupos = (("B", "C", LOJAS[0]), ("D", "E", LOJAS[1]), ("F", "G", "Duas lojas"))
+    grupos = (("B", "C", lojas[0]), ("D", "E", lojas[1]), ("F", "G", "Duas lojas"))
     for ini, fim, nome in grupos:
         cor = COR_LOJA.get(nome, TINTA)
         ws[f"{fim}8"].fill = PatternFill("solid", fgColor=cor)
@@ -205,7 +205,7 @@ def _aba_resumo(ws, ultimas: dict[str, int], periodo: str, arquivo: str, gerado:
     grafico = BarChart()
     grafico.title = "Valor por forma de pagamento"
     grafico.height, grafico.width = 7, 22.5
-    for coluna, loja in (("C", LOJAS[0]), ("E", LOJAS[1])):
+    for coluna, loja in (("C", lojas[0]), ("E", lojas[1])):
         dados = Reference(ws, range_string=f"Resumo!{coluna}10:{coluna}{linha_total - 1}")
         grafico.add_data(dados, from_rows=False, titles_from_data=False)
         serie = grafico.series[-1]
@@ -223,14 +223,15 @@ def _aba_resumo(ws, ultimas: dict[str, int], periodo: str, arquivo: str, gerado:
 
 
 def exportar_conferencia(destino: str | Path, notas: list[dict], meta: dict[str, str],
-                         gerado: dt.datetime | None = None) -> None:
+                         gerado: dt.datetime | None = None,
+                         lojas: tuple[str, str] = USUARIOS["marcos"][1]) -> None:
     periodo = fmt_periodo(meta.get("periodo_inicio", ""), meta.get("periodo_fim", ""))
     wb = Workbook()
     resumo = wb.active
     ultimas = {}
-    for loja in LOJAS:
+    for loja in lojas:
         da_loja = sorted((r for r in notas if r["loja"] == loja),
                          key=lambda r: (r["data_venda"], r["hora_venda"]))
         ultimas[loja] = _aba_loja(wb, loja, da_loja, periodo)
-    _aba_resumo(resumo, ultimas, periodo, meta.get("origem_arquivo", ""), gerado or dt.datetime.now())
+    _aba_resumo(resumo, lojas, ultimas, periodo, meta.get("origem_arquivo", ""), gerado or dt.datetime.now())
     wb.save(destino)
