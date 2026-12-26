@@ -82,12 +82,17 @@ class PainelLoja(QWidget):
         lay.addLayout(self.pilha, 1)
 
     def atualizar(self, todas: list[dict], visiveis: list[dict], com_data: bool, com_pix: bool) -> None:
+        # Valor e contagem seguem o filtro; a barra mostra o andamento da loja inteira.
         s = estatisticas(todas)
-        self.valor.setText(fmt_brl(s["val"]))
-        pix = s["pix"][0]
-        extra = f" ({pix} Pix)" if pix else ""
-        lancadas = "lançada" if s["ok"] == 1 else "lançadas"
-        self.status.setText(f"{plural(s['qtd'], 'nota', 'notas')}{extra}, {s['ok']} {lancadas}")
+        filtro = estatisticas(visiveis)
+        self.valor.setText(fmt_brl(filtro["val"]))
+        lancadas = "lançada" if filtro["ok"] == 1 else "lançadas"
+        if len(visiveis) == len(todas):
+            pix = filtro["pix"][0]
+            contagem = plural(filtro["qtd"], "nota", "notas") + (f" ({pix} Pix)" if pix else "")
+        else:
+            contagem = f"{filtro['qtd']} de {plural(s['qtd'], 'nota', 'notas')}"
+        self.status.setText(f"{contagem}, {filtro['ok']} {lancadas}")
         self.tabela.modelo.com_pix = com_pix
         self.barra.definir(s["pct"])
 
@@ -144,7 +149,8 @@ class PaginaConferencia(QWidget):
 
         barra = QHBoxLayout()
         self.situacao = Filtros([("todas", "Todas"), ("falta", "Faltam lançar"), ("ok", "Lançadas")])
-        self.tipo = Filtros([("todos", "Todas as formas"), ("deb", "Débito"), ("1x", "1x"), ("parc", "Parcelado"),
+        self.tipo = Filtros([("todos", "Todas as formas"),
+                             *([("cartao", "Cartões")] if com_pix else []), ("deb", "Débito"), ("1x", "1x"), ("parc", "Parcelado"),
                              *([("pix", "Pix")] if com_pix else [])])
         barra.addWidget(self.situacao)
         barra.addStretch()
@@ -175,7 +181,10 @@ class PaginaConferencia(QWidget):
         situacao, tipo = self.situacao.valor(), self.tipo.valor()
         if situacao != "todas" and bool(rec["checked"]) != (situacao == "ok"):
             return False
-        if tipo != "todos" and tipo_de(rec) != tipo:
+        if tipo == "cartao":  # débito, 1x e parcelado
+            if tipo_de(rec) == "pix":
+                return False
+        elif tipo != "todos" and tipo_de(rec) != tipo:
             return False
         busca = self.busca.text().strip().lower()
         if not busca:
