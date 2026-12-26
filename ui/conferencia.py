@@ -150,7 +150,7 @@ class PaginaConferencia(QWidget):
         barra = QHBoxLayout()
         self.situacao = Filtros([("todas", "Todas"), ("falta", "Faltam lançar"), ("ok", "Lançadas")])
         self.tipo = Filtros([("todos", "Todas as formas"),
-                             *([("cartao", "Cartões")] if com_pix else []), ("deb", "Débito"), ("1x", "1x"), ("parc", "Parcelado"),
+                             ("cartao", "Cartões"), ("deb", "Débito"), ("1x", "1x"), ("parc", "Parcelado"),
                              *([("pix", "Pix")] if com_pix else [])])
         barra.addWidget(self.situacao)
         barra.addStretch()
