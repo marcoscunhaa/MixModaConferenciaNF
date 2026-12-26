@@ -30,7 +30,7 @@ class PaginaBoasVindas(QWidget):
         linha = QHBoxLayout()
         linha.setSpacing(18)
         linha.addStretch()
-        for chave in ("eliane", "marcos"):
+        for chave in ("eliane", "marcos", "fernanda_vitoria"):
             nome, lojas = USUARIOS[chave]
             cor = theme.COR_LOJA[lojas[0]]
             escolha = QPushButton(f"{nome}\n{lojas[0]}\n{lojas[1]}")
@@ -50,7 +50,7 @@ class PaginaBoasVindas(QWidget):
 
     def _cumprimentar(self) -> None:
         # Usa o relógio local do computador.
-        self.pergunta.setText(f"{saudacao(dt.datetime.now().hour)}, falo com a Eliane ou Marcos?")
+        self.pergunta.setText(f"{saudacao(dt.datetime.now().hour)}, falo com a Eliane, o Marcos ou a Fernanda e Vitória?")
 
     def showEvent(self, event) -> None:
         self._cumprimentar()

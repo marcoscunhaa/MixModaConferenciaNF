@@ -8,7 +8,7 @@ from unittest import mock
 import openpyxl
 
 import database
-from core import USUARIOS, estatisticas, ler_hora, ler_valor, saudacao
+from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, estatisticas, ler_hora, ler_valor, saudacao
 from exportar import exportar_conferencia
 from parser import parse_rede_excel
 
@@ -172,6 +172,14 @@ class Pix(unittest.TestCase):
         for texto, esperado in {"14:30": "14:30", "14h30": "14:30", "1430": "14:30", "905": "09:05",
                                 "25:00": None, "14:70": None, "14": None, "": None}.items():
             self.assertEqual(ler_hora(texto), esperado, texto)
+
+
+class FernandaEVitoria(unittest.TestCase):
+    def test_lojas_maquinas_e_pix(self):
+        nome, lojas = USUARIOS["fernanda_vitoria"]
+        self.assertEqual((nome, lojas), ("Fernanda e Vitória", ("Loja Pedras", "Fonte da Economia")))
+        self.assertEqual([FINAIS[l] for l in lojas], ["7394", "7703"])
+        self.assertIn("fernanda_vitoria", USUARIOS_COM_PIX)
 
 
 class Ordem(unittest.TestCase):

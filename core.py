@@ -11,15 +11,18 @@ LOJAS_INFO = {
     "Loja Palmeiras": ("9310", "Palmeiras"),
     "Mix Cosméticos": ("9277", "Mix Cosméticos"),
     "Loja Sítio São João": ("9304", "Sítio São João"),
+    "Loja Pedras": ("7394", "Pedras"),
+    "Fonte da Economia": ("7703", "Fonte da Economia"),
 }
 FINAIS = {loja: final for loja, (final, _) in LOJAS_INFO.items()}
 CURTO = {loja: curto for loja, (_, curto) in LOJAS_INFO.items()}
 USUARIOS = {
     "marcos": ("Marcos", ("Loja Sapiranga", "Loja Palmeiras")),
     "eliane": ("Eliane", ("Mix Cosméticos", "Loja Sítio São João")),
+    "fernanda_vitoria": ("Fernanda e Vitória", ("Loja Pedras", "Fonte da Economia")),
 }
 TIPOS = (("deb", "Débito"), ("1x", "Crédito à vista"), ("parc", "Crédito parcelado"), ("pix", "Pix"))
-USUARIOS_COM_PIX = ("eliane",)  # quem também lança nota de Pix
+USUARIOS_COM_PIX = ("eliane", "fernanda_vitoria")  # quem também lança nota de Pix
 
 
 def tipos_exibidos(com_pix: bool) -> tuple:

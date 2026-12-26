@@ -25,6 +25,8 @@ COR_LOJA = {
     "Loja Palmeiras": MAGENTA,
     "Mix Cosméticos": "#8E24AA",
     "Loja Sítio São João": "#00708F",
+    "Loja Pedras": "#B0430A",
+    "Fonte da Economia": "#3346B8",
 }
 COR_TIPO = {
     "deb": ("#00706B", "#D5F5F1"),

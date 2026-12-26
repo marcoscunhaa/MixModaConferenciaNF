@@ -19,7 +19,8 @@ from parser import _normalize_autorizador
 TINTA, SUAVE, LINHA, FAIXA = "1D1240", "6B6490", "E4E0F2", "F4F2FB"
 VERDE, VERDE_CLARO, AMBAR, AMBAR_CLARO = "00875F", "E0F7EE", "8A5200", "FFF1D6"
 COR_LOJA = {"Loja Sapiranga": "2456F5", "Loja Palmeiras": "D91A7F",
-            "Mix Cosméticos": "8E24AA", "Loja Sítio São João": "00708F"}
+            "Mix Cosméticos": "8E24AA", "Loja Sítio São João": "00708F",
+            "Loja Pedras": "B0430A", "Fonte da Economia": "3346B8"}
 
 MOEDA = 'R$ #,##0.00;-R$ #,##0.00;R$ 0,00'
 LANCADA, PENDENTE = "Lançada", "Falta lançar"
@@ -29,7 +30,7 @@ def nome_sugerido(meta: dict[str, str], nome: str = "MixModa") -> str:
     ini, fim = (meta.get(k, "") for k in ("periodo_inicio", "periodo_fim"))
     br = lambda iso: "-".join(reversed(iso.split("-")))
     partes = [br(ini)] if ini == fim else [br(ini), "a", br(fim)]
-    return "_".join([f"Conferencia_{nome}", *[p for p in partes if p]]) + ".xlsx"
+    return "_".join([f"Conferencia_{nome.replace(' ', '_')}", *[p for p in partes if p]]) + ".xlsx"
 
 
 def _cel(ws, ref: str, valor: Any, *, tam=11, cor=TINTA, negrito=False, fundo=None,
