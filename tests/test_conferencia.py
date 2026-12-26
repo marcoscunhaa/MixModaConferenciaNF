@@ -174,6 +174,23 @@ class Pix(unittest.TestCase):
             self.assertEqual(ler_hora(texto), esperado, texto)
 
 
+class Ordem(unittest.TestCase):
+    def test_pix_entra_entre_os_cartoes_pelo_horario(self):
+        conn = database._build_memory_db()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(database, "DATA_DIR", Path(tmp)), \
+                mock.patch.object(database, "SQL_FILE", Path(tmp) / "c.sql"):
+            cartoes = []
+            for n, hora in enumerate(("11:00:12", "11:17:40")):
+                rec = {**nota(n), "loja": "Mix Cosméticos", "hora_venda": hora}
+                cartoes.append({**rec, "tx_hash": database.make_tx_hash(rec)})
+            database.replace_notas_preserving_checks(conn, cartoes, {}, "eliane", "", "", "x.xlsx")
+            database.adicionar_pix_manual(conn, "Mix Cosméticos", "2026-12-24", "11:10", 5)
+            horas = [r[0][:5] for r in conn.execute(
+                "SELECT hora_venda FROM notas ORDER BY checked, data_venda DESC, hora_venda DESC")]
+        conn.close()
+        self.assertEqual(horas, ["11:17", "11:10", "11:00"])
+
+
 class PastaDeDados(unittest.TestCase):
     def test_exe_grava_ao_lado_do_executavel(self):
         with tempfile.TemporaryDirectory() as tmp:

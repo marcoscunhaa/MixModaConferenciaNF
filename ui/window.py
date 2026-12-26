@@ -20,6 +20,7 @@ from parser import parse_rede_excel
 from ui.boas_vindas import PaginaBoasVindas
 from ui.conferencia import PaginaConferencia
 from ui.dialogo_periodo import DialogoPeriodo
+from ui.dialogo_pix import DialogoPix
 from ui.inicio import PaginaInicio
 from ui.resumo import PaginaResumo
 from ui.widgets import Aviso, botao, logo, texto
@@ -59,6 +60,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence.Open, self, activated=self.carregar)
         QShortcut(QKeySequence.Save, self, activated=self.baixar_planilha)
         QShortcut(QKeySequence.Find, self, activated=self._focar_busca)
+        QShortcut(QKeySequence("Ctrl+P"), self, activated=self.lancar_pix)
 
         self.trocar_usuario()
 
@@ -89,8 +91,6 @@ class MainWindow(QMainWindow):
             self.navs.append(b)
             lay.addWidget(b)
         lay.addStretch()
-        self.btn_pix = botao("Adicionar Pix", "", self.lancar_pix)
-        lay.addWidget(self.btn_pix)
         self.btn_baixar = botao("Baixar planilha", "", self.baixar_planilha)
         self.btn_baixar.setToolTip("Salvar a conferência em Excel (Ctrl+S)")
         lay.addWidget(self.btn_baixar)
@@ -127,12 +127,10 @@ class MainWindow(QMainWindow):
             painel.tabela.alternar.connect(self.marcar)
             painel.tabela.copiou.connect(self.aviso.mostrar)
             painel.tabela.apagar.connect(self.apagar_pix)
-            painel.form.pronto.connect(
-                lambda valor, hora, p=painel: self.adicionar_pix(p, valor, hora))
+        self.conferencia.pedir_pix.connect(self.lancar_pix)
 
         self.quem.setText(nome)
         self.inicio.apresentar(nome, lojas, com_pix)
-        self.btn_pix.setVisible(com_pix)
         self.menu.show()
         self._atualizar()
         self.ir(self.inicio)
@@ -154,38 +152,42 @@ class MainWindow(QMainWindow):
 
     # ---------- Pix digitado ----------
     def lancar_pix(self) -> None:
-        conf = self.conferencia
-        conf.busca.clear()
-        conf.situacao.escolher("todas")
-        conf.lojas.escolher("todas")
-        conf.vista.escolher("pix")
-        self.ir(conf)
-        conf.paineis[0].form.valor.setFocus()
+        if self.usuario not in USUARIOS_COM_PIX:
+            return
+        self.ir(self.conferencia)
+        filtro = self.conferencia.lojas.valor()
+        periodo = (self.meta.get("periodo_inicio", ""), self.meta.get("periodo_fim", ""))
+        DialogoPix(self.lojas, periodo, self.adicionar_pix,
+                   None if filtro == "todas" else filtro, self).exec()
 
-    def adicionar_pix(self, painel, valor: float, hora: str) -> None:
-        data = self.conferencia.data_do_pix()
+    def adicionar_pix(self, loja: str, data: str, hora: str, valor: float) -> bool:
         repetido = any(
-            r["loja"] == painel.loja and tipo_de(r) == "pix" and r["data_venda"] == data
+            r["loja"] == loja and tipo_de(r) == "pix" and r["data_venda"] == data
             and r["hora_venda"][:5] == hora and abs(r["valor"] - valor) < 0.005
             for r in self._linhas()
         )
         if repetido and not self._confirmar(
             "Pix repetido?",
             f"Já existe um Pix de {fmt_brl(valor)} às {hora} nesta loja.\nÉ outro Pix?",
-            "Sim, adicionar", "Não",
+            "Sim, salvar", "Não",
         ):
-            return
+            return False
         try:
-            adicionar_pix_manual(self.conn, painel.loja, data, hora, valor)
+            tx_hash = adicionar_pix_manual(self.conn, loja, data, hora, valor)
         except OSError as erro:
             self._erro_ao_salvar(erro)
-            return
-        # Garante que o Pix recém-digitado apareça, mesmo com filtro ativo.
-        self.conferencia.busca.clear()
-        self.conferencia.situacao.escolher("todas")
+            return False
+        # Limpa os filtros para o Pix aparecer, já selecionado, no lugar dele pelo horário.
+        conf = self.conferencia
+        conf.busca.clear()
+        conf.situacao.escolher("todas")
+        conf.tipo.escolher("todos")
+        if conf.lojas.valor() not in ("todas", loja):
+            conf.lojas.escolher("todas")
         self._atualizar()
-        painel.form.limpar()
-        self.aviso.mostrar(f"Pix de {fmt_brl(valor)} adicionado em {painel.loja}")
+        next(p for p in conf.paineis if p.loja == loja).tabela.mostrar_nota(tx_hash)
+        self.aviso.mostrar(f"Pix de {fmt_brl(valor)} salvo em {loja}")
+        return True
 
     def apagar_pix(self, tx_hash: str) -> None:
         rec = next((r for r in self._linhas() if r["tx_hash"] == tx_hash), None)
@@ -241,7 +243,6 @@ class MainWindow(QMainWindow):
         periodo += self._aviso_pix_de_outros_dias(ini, fim)
         self.resumo.atualizar(linhas, periodo, self.meta.get("origem_arquivo", ""))
         com_data = ini != fim or len({r["data_venda"] for r in linhas}) > 1
-        self.conferencia.limitar_dia(ini, fim)
         self.conferencia.atualizar(linhas, periodo, com_data)
         # Quem lança Pix à mão pode começar sem nenhum relatório.
         for nav in self.navs[1:]:
@@ -315,7 +316,7 @@ class MainWindow(QMainWindow):
             self.meta["periodo_inicio"], self.meta["periodo_fim"], arquivo,
         )
         self.conferencia.busca.clear()
-        for filtro in (self.conferencia.vista, self.conferencia.lojas, self.conferencia.situacao, self.conferencia.tipo):
+        for filtro in (self.conferencia.lojas, self.conferencia.situacao, self.conferencia.tipo):
             next(iter(filtro.botoes.values())).setChecked(True)
         self._atualizar()
         self.ir(self.resumo)

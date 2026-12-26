@@ -16,12 +16,16 @@ TITULOS = ["Ok", "Valor", "Função", "Bandeira", "Autoriz.", "Hora", ""]
 COPIAVEIS = {COL_VALOR: "Valor", COL_AUT: "Autorizador"}
 
 
+def _copiavel(rec: dict, col: int) -> bool:
+    return not (col == COL_AUT and tipo_de(rec) == "pix")  # Pix não tem autorizador
+
+
 class NotasModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
         self.linhas: list[dict[str, Any]] = []
         self.com_data = False
-        self.pix = False
+        self.com_pix = False
 
     def definir(self, linhas: list[dict[str, Any]], com_data: bool) -> None:
         self.beginResetModel()
@@ -48,7 +52,7 @@ class NotasModel(QAbstractTableModel):
         if papel == Qt.ToolTipRole:
             if col == COL_APAGAR:
                 return "Apagar este Pix" if rec["tipo_venda"] == "manual" else None
-            if col in COPIAVEIS:
+            if col in COPIAVEIS and _copiavel(rec, col):
                 return f"Clique para copiar o {COPIAVEIS[col].lower()}"
             if col == COL_OK:
                 return "Desmarcar" if rec["checked"] else "Marcar nota como lançada"
@@ -58,10 +62,12 @@ class NotasModel(QAbstractTableModel):
         if col == COL_VALOR:
             return fmt_brl(float(rec["valor"]))
         if col == COL_FUNCAO:
-            return "Deb" if tipo_de(rec) == "deb" else str(rec["funcao"])
+            return {"deb": "Deb", "pix": "Pix"}.get(tipo_de(rec), str(rec["funcao"]))
         if col == COL_BANDEIRA:
-            return str(rec["bandeira"])
+            return "—" if tipo_de(rec) == "pix" else str(rec["bandeira"])
         if col == COL_AUT:
+            if tipo_de(rec) == "pix":
+                return "—"
             return _normalize_autorizador(rec["autorizador"])
         if col == COL_QUANDO:
             hora = str(rec["hora_venda"])[:5]
@@ -119,7 +125,7 @@ class NotaDelegate(QStyledItemDelegate):
             alinhamento = Qt.AlignCenter
             cor = theme.SUAVE if col == COL_QUANDO else theme.TINTA
             conteudo = index.data()
-            if col in COPIAVEIS:
+            if col in COPIAVEIS and _copiavel(rec, col):
                 fonte.setBold(True)
                 fonte.setPixelSize(14)
                 chip = r.adjusted(4, 7, -4, -7)
@@ -179,22 +185,26 @@ class TabelaNotas(QTableView):
         self._timer.timeout.connect(self._limpar_copiado)
 
     def ajustar_colunas(self) -> None:
-        """Pix mostra só check, valor e hora. No cartão, tela estreita esconde a hora."""
-        com_data = self.modelo.com_data
-        pix = self.modelo.pix
-        for col in (COL_FUNCAO, COL_BANDEIRA, COL_AUT):
-            self.setColumnHidden(col, pix)
-        self.setColumnHidden(COL_APAGAR, not pix)
-        self.horizontalHeader().setSectionResizeMode(COL_APAGAR, QHeaderView.Fixed)
-        self.setColumnWidth(COL_APAGAR, 44)
+        """Tela estreita: quem tem Pix mantém a hora (para bater em ordem) e esconde a bandeira."""
+        com_data, com_pix = self.modelo.com_data, self.modelo.com_pix
+        estreita = self.width() < (540 if com_data else 470)
         self.setColumnWidth(COL_OK, 44)
         self.setColumnWidth(COL_FUNCAO, 56)
         self.setColumnWidth(COL_QUANDO, 92 if com_data else 52)
-        if pix:
-            self.setColumnHidden(COL_QUANDO, False)
-            self.setColumnWidth(COL_QUANDO, 140 if com_data else 100)
-        else:
-            self.setColumnHidden(COL_QUANDO, self.width() < (540 if com_data else 450))
+        self.horizontalHeader().setSectionResizeMode(COL_APAGAR, QHeaderView.Fixed)
+        self.setColumnWidth(COL_APAGAR, 34)
+        self.setColumnHidden(COL_APAGAR, not com_pix)
+        self.setColumnHidden(COL_BANDEIRA, com_pix and estreita)
+        self.setColumnHidden(COL_QUANDO, not com_pix and self.width() < (540 if com_data else 450))
+
+    def mostrar_nota(self, tx_hash: str) -> None:
+        """Rola até a nota e a deixa selecionada."""
+        for linha, rec in enumerate(self.modelo.linhas):
+            if rec["tx_hash"] == tx_hash:
+                index = self.modelo.index(linha, COL_VALOR)
+                self.setCurrentIndex(index)
+                self.scrollTo(index, QTableView.PositionAtCenter)
+                self.setFocus()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -219,7 +229,7 @@ class TabelaNotas(QTableView):
     def _clicou(self, index) -> None:
         if index.column() == COL_OK:
             self._marcar(index)
-        elif index.column() in COPIAVEIS:
+        elif index.column() in COPIAVEIS and _copiavel(index.data(Qt.UserRole), index.column()):
             self._copiar(index)
         elif index.column() == COL_APAGAR:
             self._pedir_exclusao(index)
@@ -232,14 +242,15 @@ class TabelaNotas(QTableView):
     def keyPressEvent(self, event) -> None:
         index = self.currentIndex()
         if index.isValid():
-            if event.key() == Qt.Key_Delete and self.modelo.pix:
+            if event.key() == Qt.Key_Delete:
                 self._pedir_exclusao(index)
                 return
             if event.key() == Qt.Key_Space:
                 self._marcar(index)
                 return
             enter = event.key() in (Qt.Key_Return, Qt.Key_Enter)
-            if (enter or event.matches(QKeySequence.Copy)) and index.column() in COPIAVEIS:
+            if ((enter or event.matches(QKeySequence.Copy)) and index.column() in COPIAVEIS
+                    and _copiavel(index.data(Qt.UserRole), index.column())):
                 self._copiar(index)
                 return
         super().keyPressEvent(event)

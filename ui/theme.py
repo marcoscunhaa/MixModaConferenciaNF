@@ -30,6 +30,7 @@ COR_TIPO = {
     "deb": ("#00706B", "#D5F5F1"),
     "1x": ("#5B2BD6", "#ECE4FF"),
     "parc": ("#9A4D00", "#FFEBD1"),
+    "pix": ("#A0105C", "#FCE1EF"),
 }
 
 QSS = f"""
