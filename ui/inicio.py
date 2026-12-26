@@ -9,7 +9,7 @@ from ui import theme
 
 
 class PaginaInicio(QWidget):
-    def __init__(self, carregar, abrir_ultima) -> None:
+    def __init__(self, carregar, abrir_ultima, lancar_pix) -> None:
         super().__init__()
         self.setObjectName("pagina")
         fora = QVBoxLayout(self)
@@ -54,9 +54,15 @@ class PaginaInicio(QWidget):
 
         linha.addStretch()
         fora.addLayout(linha)
+        fora.addSpacing(18)
+        self.btn_pix = botao("Adicionar Pix", "principal", lancar_pix)
+        self.btn_pix.setStyleSheet("font-size: 17px; min-height: 30px;")
+        self.btn_pix.setFixedWidth(738)
+        fora.addWidget(self.btn_pix, 0, Qt.AlignHCenter)
         fora.addStretch(2)
 
-    def apresentar(self, nome: str, lojas: tuple[str, str]) -> None:
+    def apresentar(self, nome: str, lojas: tuple[str, str], com_pix: bool) -> None:
+        self.btn_pix.setVisible(com_pix)
         self.titulo.setText(f"Olá, {nome}")
         self.sub.setText(f"Suas lojas: {lojas[0]} e {lojas[1]}. Carregue um relatório ou abra o último.")
 

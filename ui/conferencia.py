@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLineEdit, QStackedLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup, QDateEdit, QHBoxLayout, QLineEdit, QStackedLayout, QVBoxLayout, QWidget,
+)
 
-from core import CURTO, FINAIS, estatisticas, fmt_brl, plural, tipo_de
+from core import CURTO, FINAIS, estatisticas, fmt_brl, ler_hora, ler_valor, plural, tipo_de
 from parser import _normalize_autorizador
 from ui import theme
 from ui.tabela import TabelaNotas
@@ -40,6 +42,69 @@ class Filtros(QWidget):
         self.mudou.emit()
 
 
+class FormPix(QWidget):
+    """Digitar um Pix: valor, horário e Enter."""
+
+    pronto = Signal(float, str)
+
+    def __init__(self, cor: str) -> None:
+        super().__init__()
+        fora = QVBoxLayout(self)
+        fora.setContentsMargins(0, 2, 0, 2)
+        fora.setSpacing(4)
+        linha = QHBoxLayout()
+        linha.setSpacing(8)
+        campo = "font-size: 17px; min-height: 26px;"
+        self.valor = QLineEdit()
+        self.valor.setPlaceholderText("Valor 35,50")
+        self.hora = QLineEdit()
+        self.hora.setPlaceholderText("Hora 14:30")
+        self.hora.setMaxLength(5)
+        self.hora.setFixedWidth(120)
+        for w in (self.valor, self.hora):
+            w.setStyleSheet(campo)
+        self.botao = botao("Adicionar Pix", "", self.enviar)
+        self.botao.setStyleSheet(
+            f"QPushButton {{ background: {cor}; border-color: {cor}; color: white; font-size: 14px;"
+            " min-height: 26px; } QPushButton:focus { border: 2px solid #1D1240; }"
+        )
+        linha.addWidget(self.valor, 1)
+        linha.addWidget(self.hora)
+        linha.addWidget(self.botao)
+        fora.addLayout(linha)
+        self.erro = texto("", "", "color: #B3261E; font-weight: 600;")
+        self.erro.setWordWrap(True)
+        self.erro.hide()
+        fora.addWidget(self.erro)
+        self.valor.returnPressed.connect(self.hora.setFocus)
+        self.hora.returnPressed.connect(self.enviar)
+        for w in (self.valor, self.hora):
+            w.textEdited.connect(lambda _: self.erro.hide())
+
+    def _avisar(self, mensagem: str, campo: QLineEdit) -> None:
+        self.erro.setText(mensagem)
+        self.erro.show()
+        campo.setFocus()
+        campo.selectAll()
+
+    def enviar(self) -> None:
+        valor = ler_valor(self.valor.text())
+        if valor is None:
+            self._avisar("Digite o valor do Pix, por exemplo 35,50.", self.valor)
+            return
+        hora = ler_hora(self.hora.text())
+        if hora is None:
+            self._avisar("Digite a hora e os minutos, por exemplo 14:30.", self.hora)
+            return
+        self.erro.hide()
+        self.pronto.emit(valor, hora)
+
+    def limpar(self) -> None:
+        self.valor.clear()
+        self.hora.clear()
+        self.valor.setFocus()
+
+
 class PainelLoja(QWidget):
     def __init__(self, loja: str) -> None:
         super().__init__()
@@ -69,6 +134,9 @@ class PainelLoja(QWidget):
 
         self.barra = Barra(cor)
         lay.addWidget(self.barra)
+        self.form = FormPix(cor)
+        self.form.hide()
+        lay.addWidget(self.form)
 
         self.pilha = QStackedLayout()
         self.tabela = TabelaNotas()
@@ -85,6 +153,7 @@ class PainelLoja(QWidget):
         quantos = plural(s["qtd"], "Pix", "Pix") if pix else plural(s["qtd"], "nota", "notas")
         self.status.setText(f"{quantos}, {s['ok']} {('lançado' if s['ok'] == 1 else 'lançados') if pix else ('lançada' if s['ok'] == 1 else 'lançadas')}")
         self.tabela.modelo.pix = pix
+        self.form.setVisible(pix)
         self.barra.definir(s["pct"])
 
         # Mantém rolagem e célula atual ao redesenhar depois de um check.
@@ -98,7 +167,7 @@ class PainelLoja(QWidget):
         self.tabela.verticalScrollBar().setValue(rolagem)
 
         if not visiveis:
-            self.vazio.setText(("Sem Pix desta loja no período." if pix else "Sem vendas desta loja no período.") if not todas
+            self.vazio.setText(("Nenhum Pix ainda.\nDigite o valor e o horário acima e clique em Adicionar Pix." if pix else "Sem vendas desta loja no período.") if not todas
                                else "Nenhuma nota com esses filtros.\nLimpe a busca ou escolha Todas.")
         self.pilha.setCurrentWidget(self.tabela if visiveis else self.vazio)
 
@@ -117,9 +186,9 @@ class PaginaConferencia(QWidget):
         titulos = QVBoxLayout()
         titulos.addWidget(texto("Conferir notas", "titulo"))
         self.sub = texto("", "suave")
+        self.sub.setWordWrap(True)
         titulos.addWidget(self.sub)
-        topo.addLayout(titulos)
-        topo.addStretch()
+        topo.addLayout(titulos, 1)
         self.lojas = Filtros([("todas", "Duas lojas"), *[(loja, CURTO[loja]) for loja in lojas]])
         topo.addWidget(self.lojas, 0, Qt.AlignBottom)
         lay.addLayout(topo)
@@ -127,7 +196,18 @@ class PaginaConferencia(QWidget):
         # Cartão e Pix são conferidos em listas separadas.
         self.vista = Filtros([("cartao", "Cartões"), ("pix", "Pix")])
         self.vista.setVisible(com_pix)
-        lay.addWidget(self.vista, 0, Qt.AlignLeft)
+        linha_vista = QHBoxLayout()
+        linha_vista.addWidget(self.vista)
+        linha_vista.addStretch()
+        self.rotulo_dia = texto("Dia do Pix", "", "font-weight: 700;")
+        self.dia = QDateEdit()
+        self.dia.setCalendarPopup(True)
+        self.dia.setDisplayFormat("dd/MM/yyyy")
+        self.dia.setMinimumWidth(150)
+        self._periodo: tuple[str, str] | None = None
+        linha_vista.addWidget(self.rotulo_dia)
+        linha_vista.addWidget(self.dia)
+        lay.addLayout(linha_vista)
 
         self.busca = QLineEdit()
         self.busca.setPlaceholderText("Buscar por valor, autorizador ou bandeira (Ctrl+F)")
@@ -157,6 +237,24 @@ class PaginaConferencia(QWidget):
         for f in (self.vista, self.lojas, self.situacao, self.tipo):
             f.mudou.connect(self.filtrar)
 
+    def limitar_dia(self, ini: str, fim: str) -> None:
+        """O Pix entra num dia do período aberto. Sem relatório, vale qualquer dia até hoje."""
+        if (ini, fim) == self._periodo:
+            return
+        self._periodo = (ini, fim)
+        hoje = QDate.currentDate()
+        de, ate = (QDate.fromString(d, "yyyy-MM-dd") for d in (ini, fim))
+        if de.isValid() and ate.isValid():
+            self.dia.setDateRange(de, ate)
+            self.dia.setDate(ate)
+            self.dia.setToolTip("Para lançar Pix de outro dia, carregue o relatório desse dia.")
+        else:
+            self.dia.setDateRange(QDate(2020, 1, 1), hoje)
+            self.dia.setDate(hoje)
+
+    def data_do_pix(self) -> str:
+        return self.dia.date().toString("yyyy-MM-dd")
+
     def atualizar(self, linhas: list[dict], periodo: str, com_data: bool) -> None:
         self.linhas, self.com_data = linhas, com_data
         self.sub.setText(periodo)
@@ -182,6 +280,8 @@ class PaginaConferencia(QWidget):
         escolha = self.lojas.valor()
         pix = self.vista.valor() == "pix"
         self.tipo.setVisible(not pix)
+        self.rotulo_dia.setVisible(pix)
+        self.dia.setVisible(pix)
         campos = "no valor" if pix else "no valor ou no autorizador"
         self.dica.setText(f"Clique no círculo para marcar a nota. Clique {campos} para copiar. "
                           "No teclado: setas movem, espaço marca, Enter copia.")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 # loja -> (final do código da maquininha, nome curto)
@@ -37,6 +38,30 @@ def saudacao(hora: int) -> str:
 def fmt_brl(value: float) -> str:
     s = f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"R$ {s}"
+
+
+def ler_valor(texto: str) -> float | None:
+    """Aceita 35, 35,5, 35,50, 35.50, 1.234,56 e "R$ 35". Devolve None se não entender."""
+    s = texto.strip().replace("R$", "").replace("r$", "").replace(" ", "")
+    if "," in s:
+        if not re.fullmatch(r"(\d{1,3}(\.\d{3})+|\d+),\d{1,2}", s):
+            return None
+        s = s.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+", s):
+        s = s.replace(".", "")
+    elif not re.fullmatch(r"\d+(\.\d{1,2})?", s):
+        return None
+    valor = float(s)
+    return valor if valor > 0 else None
+
+
+def ler_hora(texto: str) -> str | None:
+    """Aceita 14:30, 14h30, 1430 e 905. Devolve HH:MM ou None."""
+    m = re.fullmatch(r"(\d{1,2})(?:[:hH.]?)(\d{2})", texto.strip())
+    if not m:
+        return None
+    hora, minuto = int(m.group(1)), int(m.group(2))
+    return f"{hora:02d}:{minuto:02d}" if hora < 24 and minuto < 60 else None
 
 
 def fmt_data(iso: str) -> str:

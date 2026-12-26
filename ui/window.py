@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, fmt_periodo, plural, tipo_de
+from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, fmt_brl, fmt_data, fmt_periodo, plural, tipo_de
 from database import (
-    ensure_sql_exists, get_checked_map, get_meta, load_from_sql,
+    adicionar_pix_manual, apagar_pix_manual, ensure_sql_exists, get_checked_map, get_meta, load_from_sql,
     replace_notas_preserving_checks, set_checked,
 )
 from exportar import exportar_conferencia, nome_sugerido
@@ -48,7 +48,7 @@ class MainWindow(QMainWindow):
 
         self.paginas = QStackedWidget()
         self.boas_vindas = PaginaBoasVindas(self.entrar)
-        self.inicio = PaginaInicio(self.carregar, self.abrir_ultima)
+        self.inicio = PaginaInicio(self.carregar, self.abrir_ultima, self.lancar_pix)
         self.paginas.addWidget(self.boas_vindas)
         self.paginas.addWidget(self.inicio)
         self.resumo = self.conferencia = None
@@ -89,6 +89,8 @@ class MainWindow(QMainWindow):
             self.navs.append(b)
             lay.addWidget(b)
         lay.addStretch()
+        self.btn_pix = botao("Adicionar Pix", "", self.lancar_pix)
+        lay.addWidget(self.btn_pix)
         self.btn_baixar = botao("Baixar planilha", "", self.baixar_planilha)
         self.btn_baixar.setToolTip("Salvar a conferência em Excel (Ctrl+S)")
         lay.addWidget(self.btn_baixar)
@@ -124,9 +126,13 @@ class MainWindow(QMainWindow):
         for painel in self.conferencia.paineis:
             painel.tabela.alternar.connect(self.marcar)
             painel.tabela.copiou.connect(self.aviso.mostrar)
+            painel.tabela.apagar.connect(self.apagar_pix)
+            painel.form.pronto.connect(
+                lambda valor, hora, p=painel: self.adicionar_pix(p, valor, hora))
 
         self.quem.setText(nome)
-        self.inicio.apresentar(nome, lojas)
+        self.inicio.apresentar(nome, lojas, com_pix)
+        self.btn_pix.setVisible(com_pix)
         self.menu.show()
         self._atualizar()
         self.ir(self.inicio)
@@ -146,6 +152,70 @@ class MainWindow(QMainWindow):
         self._atualizar()
         self.ir(self.conferencia)
 
+    # ---------- Pix digitado ----------
+    def lancar_pix(self) -> None:
+        conf = self.conferencia
+        conf.busca.clear()
+        conf.situacao.escolher("todas")
+        conf.lojas.escolher("todas")
+        conf.vista.escolher("pix")
+        self.ir(conf)
+        conf.paineis[0].form.valor.setFocus()
+
+    def adicionar_pix(self, painel, valor: float, hora: str) -> None:
+        data = self.conferencia.data_do_pix()
+        repetido = any(
+            r["loja"] == painel.loja and tipo_de(r) == "pix" and r["data_venda"] == data
+            and r["hora_venda"][:5] == hora and abs(r["valor"] - valor) < 0.005
+            for r in self._linhas()
+        )
+        if repetido and not self._confirmar(
+            "Pix repetido?",
+            f"Já existe um Pix de {fmt_brl(valor)} às {hora} nesta loja.\nÉ outro Pix?",
+            "Sim, adicionar", "Não",
+        ):
+            return
+        try:
+            adicionar_pix_manual(self.conn, painel.loja, data, hora, valor)
+        except OSError as erro:
+            self._erro_ao_salvar(erro)
+            return
+        # Garante que o Pix recém-digitado apareça, mesmo com filtro ativo.
+        self.conferencia.busca.clear()
+        self.conferencia.situacao.escolher("todas")
+        self._atualizar()
+        painel.form.limpar()
+        self.aviso.mostrar(f"Pix de {fmt_brl(valor)} adicionado em {painel.loja}")
+
+    def apagar_pix(self, tx_hash: str) -> None:
+        rec = next((r for r in self._linhas() if r["tx_hash"] == tx_hash), None)
+        if rec is None or not self._confirmar(
+            "Apagar Pix",
+            f"Apagar o Pix de {fmt_brl(rec['valor'])} das {rec['hora_venda'][:5]} ({rec['loja']})?",
+            "Apagar", "Manter",
+        ):
+            return
+        try:
+            apagar_pix_manual(self.conn, tx_hash)
+        except OSError as erro:
+            self._erro_ao_salvar(erro)
+        self._atualizar()
+        self.aviso.mostrar("Pix apagado")
+
+    def _confirmar(self, titulo: str, mensagem: str, sim: str, nao: str) -> bool:
+        caixa = QMessageBox(self)
+        caixa.setWindowTitle(titulo)
+        caixa.setText(mensagem)
+        aceitar = caixa.addButton(sim, QMessageBox.AcceptRole)
+        recusar = caixa.addButton(nao, QMessageBox.RejectRole)
+        caixa.setDefaultButton(recusar)
+        caixa.exec()
+        return caixa.clickedButton() is aceitar
+
+    def _erro_ao_salvar(self, erro: OSError) -> None:
+        QMessageBox.critical(self, "Não foi possível salvar",
+                             f"O arquivo .sql não pôde ser gravado.\nFeche programas que o estejam usando.\n\n{erro}")
+
     def _focar_busca(self) -> None:
         if self.usuario and self._linhas():
             self.ir(self.conferencia)
@@ -154,10 +224,12 @@ class MainWindow(QMainWindow):
 
     # ---------- dados ----------
     def _linhas(self) -> list[dict]:
+        ini, fim = self.meta.get("periodo_inicio", ""), self.meta.get("periodo_fim", "")
         cur = self.conn.execute(
             "SELECT * FROM notas WHERE loja IN (?, ?) "
+            "AND (tipo_venda <> 'manual' OR ? = '' OR data_venda BETWEEN ? AND ?) "
             "ORDER BY checked ASC, data_venda DESC, hora_venda DESC",
-            self.lojas,
+            (*self.lojas, ini, ini, fim),
         )
         return [dict(r) for r in cur.fetchall()]
 
@@ -166,11 +238,28 @@ class MainWindow(QMainWindow):
         ini, fim = self.meta.get("periodo_inicio", ""), self.meta.get("periodo_fim", "")
         periodo = fmt_periodo(ini, fim)
         self.inicio.atualizar(linhas, self.meta)
+        periodo += self._aviso_pix_de_outros_dias(ini, fim)
         self.resumo.atualizar(linhas, periodo, self.meta.get("origem_arquivo", ""))
-        self.conferencia.atualizar(linhas, periodo, ini != fim)
+        com_data = ini != fim or len({r["data_venda"] for r in linhas}) > 1
+        self.conferencia.limitar_dia(ini, fim)
+        self.conferencia.atualizar(linhas, periodo, com_data)
+        # Quem lança Pix à mão pode começar sem nenhum relatório.
         for nav in self.navs[1:]:
-            nav.setEnabled(bool(linhas))
+            nav.setEnabled(bool(linhas) or self.usuario in USUARIOS_COM_PIX)
         self.btn_baixar.setEnabled(bool(linhas))
+
+    def _aviso_pix_de_outros_dias(self, ini: str, fim: str) -> str:
+        """Pix digitado em outro dia continua salvo; avisa para ninguém achar que sumiu."""
+        if not ini:
+            return ""
+        fora = self.conn.execute(
+            "SELECT data_venda FROM notas WHERE tipo_venda = 'manual' AND loja IN (?, ?) "
+            "AND data_venda NOT BETWEEN ? AND ? ORDER BY data_venda", (*self.lojas, ini, fim),
+        ).fetchall()
+        if not fora:
+            return ""
+        dias = ", ".join(dict.fromkeys(fmt_data(r["data_venda"])[:5] for r in fora))
+        return f"   |   {len(fora)} Pix guardados de outros dias ({dias})"
 
     def marcar(self, tx_hash: str, checked: int) -> None:
         try:

@@ -41,7 +41,7 @@ class CartaoLoja(QFrame):
         partes = f"{plural(s['qtd'], 'nota', 'notas')}"
         if self.com_pix:
             partes = f"{s['qtd'] - pix} no cartão e {pix} Pix"
-        self.notas.setText(f"{partes}, {s['ok']} já lançadas")
+        self.notas.setText(f"{partes}, {s['ok']} já {'lançada' if s['ok'] == 1 else 'lançadas'}")
         self.barra.definir(s["pct"])
         if s["falta"]:
             self.falta.setStyleSheet(f"font-weight: 700; color: {theme.AMBAR};")
@@ -69,9 +69,9 @@ class PaginaResumo(QScrollArea):
         titulos = QVBoxLayout()
         titulos.addWidget(texto("Resumo da conferência", "titulo"))
         self.sub = texto("", "suave")
+        self.sub.setWordWrap(True)
         titulos.addWidget(self.sub)
-        cabecalho.addLayout(titulos)
-        cabecalho.addStretch()
+        cabecalho.addLayout(titulos, 1)
         cabecalho.addWidget(botao("Baixar planilha", "principal", baixar), 0, Qt.AlignVCenter)
         lay.addLayout(cabecalho)
 

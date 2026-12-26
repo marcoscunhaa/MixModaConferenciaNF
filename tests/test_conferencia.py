@@ -8,7 +8,7 @@ from unittest import mock
 import openpyxl
 
 import database
-from core import USUARIOS, estatisticas, saudacao
+from core import USUARIOS, estatisticas, ler_hora, ler_valor, saudacao
 from exportar import exportar_conferencia
 from parser import parse_rede_excel
 
@@ -62,6 +62,19 @@ class Historico(unittest.TestCase):
         self.assertEqual(lojas, {"Loja Sapiranga", "Mix Cosméticos"})
         self.assertEqual(database.get_meta(self.conn, "marcos")["origem_arquivo"], "marcos.xlsx")
         self.assertEqual(database.get_meta(self.conn, "eliane")["origem_arquivo"], "eliane.xlsx")
+
+    def test_pix_digitado_sobrevive_a_novo_relatorio_e_reabertura(self):
+        h = database.adicionar_pix_manual(self.conn, "Mix Cosméticos", "2026-12-24", "14:30", 35.5)
+        database.set_checked(self.conn, h, 1)
+        database.replace_notas_preserving_checks(
+            self.conn, [], database.get_checked_map(self.conn), "eliane", "2026-12-23", "2026-12-23", "e.xlsx")
+        self.conn, _ = database.load_from_sql()
+        linha = self.conn.execute("SELECT valor, hora_venda, checked FROM notas").fetchone()
+        self.assertEqual(tuple(linha), (35.5, "14:30:00", 1))
+        database.apagar_pix_manual(self.conn, h)
+        self.conn, _ = database.load_from_sql()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notas").fetchone()[0], 0)
+        self.assertNotIn(h, database.load_history())
 
     def test_desmarcar_remove_do_historico(self):
         a = nota(1)
@@ -150,6 +163,15 @@ class Pix(unittest.TestCase):
         regs, ignorados = self.ler(("aprovada", 10, "pix", "pix", "-", "B1"),
                                    ("cancelada", 10, "pix", "maquininha", "SD389277", "B2"))
         self.assertEqual((regs, len(ignorados)), ([], 2))
+
+    def test_leitura_do_que_ela_digita(self):
+        for texto, esperado in {"35": 35.0, "35,5": 35.5, "R$ 35,50": 35.5, "35.50": 35.5,
+                                "1.234,56": 1234.56, "1.234": 1234.0, "": None, "0": None,
+                                "abc": None, "1,234": None, "-5": None}.items():
+            self.assertEqual(ler_valor(texto), esperado, texto)
+        for texto, esperado in {"14:30": "14:30", "14h30": "14:30", "1430": "14:30", "905": "09:05",
+                                "25:00": None, "14:70": None, "14": None, "": None}.items():
+            self.assertEqual(ler_hora(texto), esperado, texto)
 
 
 class PastaDeDados(unittest.TestCase):

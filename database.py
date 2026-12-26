@@ -6,10 +6,11 @@ import re
 import sqlite3
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
-from core import USUARIOS
+from core import FINAIS, USUARIOS
 
 def _pasta_de_dados() -> Path:
     """Onde fica o .sql: ao lado do .exe quando empacotado, ou ao lado do código.
@@ -82,6 +83,27 @@ def set_checked(conn: sqlite3.Connection, tx_hash: str, checked: int) -> None:
     else:
         history.discard(tx_hash)
     save_history(history)
+    save_sql_dump(conn)
+
+
+def adicionar_pix_manual(conn: sqlite3.Connection, loja: str, data: str, hora: str, valor: float) -> str:
+    """Pix digitado à mão. Fica na tabela de notas com tipo_venda = 'manual'."""
+    tx_hash = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+    conn.execute(
+        """INSERT INTO notas (tx_hash, loja, maquina_final, data_venda, hora_venda, valor, modalidade,
+               tipo_venda, parcelas, funcao, bandeira, autorizador, nsu, checked, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pix', 'manual', 1, 'pix', 'Pix', '', '', 0, datetime('now', 'localtime'))""",
+        (tx_hash, loja, FINAIS[loja], data, f"{hora}:00", float(valor)),
+    )
+    conn.commit()
+    save_sql_dump(conn)
+    return tx_hash
+
+
+def apagar_pix_manual(conn: sqlite3.Connection, tx_hash: str) -> None:
+    conn.execute("DELETE FROM notas WHERE tx_hash = ? AND tipo_venda = 'manual'", (tx_hash,))
+    conn.commit()
+    save_history(load_history() - {tx_hash})
     save_sql_dump(conn)
 
 
@@ -262,7 +284,10 @@ def replace_notas_preserving_checks(
     # Grava o histórico antes de apagar, para não perder checks de outros períodos.
     save_history({h for h, ok in checked_map.items() if ok})
     _, lojas = USUARIOS[usuario]
-    conn.execute(f"DELETE FROM notas WHERE loja IN ({','.join('?' * len(lojas))})", lojas)
+    # Pix digitados à mão não vêm do relatório, então não podem ser apagados por ele.
+    conn.execute(
+        f"DELETE FROM notas WHERE tipo_venda <> 'manual' AND loja IN ({','.join('?' * len(lojas))})", lojas
+    )
     for campo, valor in zip(CAMPOS_META, (periodo_inicio, periodo_fim, origem_arquivo)):
         conn.execute("INSERT OR REPLACE INTO meta (chave, valor) VALUES (?, ?)",
                      (_chave_meta(usuario, campo), valor))
