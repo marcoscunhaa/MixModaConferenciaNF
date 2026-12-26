@@ -74,16 +74,16 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
     cor = COR_LOJA[loja]
     ws.sheet_properties.tabColor = cor
     _pagina(ws, paisagem=False)
-    letras = "ABCDEFG"
+    letras = "ABCDEFGH"
     fim = letras[-1]
-    for letra, largura in zip(letras, (18, 13, 9, 17, 11, 15, 17)):
+    for letra, largura in zip(letras, (18, 13, 9, 17, 11, 15, 17, 14)):
         ws.column_dimensions[letra].width = largura
 
     ultima = PRIMEIRA + max(len(notas), 1) - 1
     _faixa(ws, 1, fim, loja, cor, tam=18, altura=32)
     _faixa(ws, 2, fim, f"Máquina final {FINAIS[loja]}   |   {periodo}", cor, tam=10, altura=18, negrito=False)
     ws.row_dimensions[3].height = 8
-    titulos = ("Situação", "Data", "Hora", "Valor", "Função", "Bandeira", "Autorizador")
+    titulos = ("Situação", "Data", "Hora", "Valor", "Função", "Bandeira", "Autorizador", "Na Rede")
     for letra, titulo in zip(letras, titulos):
         _cel(ws, f"{letra}4", titulo, cor="FFFFFF", negrito=True, fundo=TINTA,
              alinhar="right" if titulo == "Valor" else "center")
@@ -100,11 +100,15 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
             ({"deb": "Deb", "pix": "Pix"}.get(tipo_de(r), str(r["funcao"])), None, "center"),
             (nome_bandeira(r), None, "center"),
             (_normalize_autorizador(r["autorizador"]), "@", "center"),
+            ("Digitado" if r["tipo_venda"] == "manual" else "Pendente" if r.get("situacao") else "Aprovada",
+             None, "center"),
         )
         for letra, (valor, formato, alinhar) in zip(letras, valores):
             c = _cel(ws, f"{letra}{n}", valor, fundo=fundo, formato=formato, alinhar=alinhar, borda=True)
             if isinstance(valor, str):
                 c.data_type = "s"  # texto do relatório nunca vira fórmula
+        if r.get("situacao"):
+            ws[f"H{n}"].font = Font(name="Calibri", size=11, bold=True, color=AMBAR)
         ws.row_dimensions[n].height = 18
 
     total = ultima + 1

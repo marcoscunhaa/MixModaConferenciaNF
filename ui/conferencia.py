@@ -92,7 +92,9 @@ class PainelLoja(QWidget):
             contagem = plural(filtro["qtd"], "nota", "notas") + (f" ({pix} Pix)" if pix else "")
         else:
             contagem = f"{filtro['qtd']} de {plural(s['qtd'], 'nota', 'notas')}"
-        self.status.setText(f"{contagem}, {filtro['ok']} {lancadas}")
+        pendentes = sum(1 for r in visiveis if r.get("situacao"))
+        extra = f", {plural(pendentes, 'pendente', 'pendentes')}" if pendentes else ""
+        self.status.setText(f"{contagem}, {filtro['ok']} {lancadas}{extra}")
         self.tabela.modelo.com_pix = com_pix
         self.barra.definir(s["pct"])
 

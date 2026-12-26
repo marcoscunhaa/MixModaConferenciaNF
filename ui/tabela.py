@@ -50,6 +50,8 @@ class NotasModel(QAbstractTableModel):
         if papel == Qt.UserRole:
             return rec
         if papel == Qt.ToolTipRole:
+            if rec.get("situacao") and col in (COL_FUNCAO, COL_BANDEIRA, COL_QUANDO):
+                return f"Pendente na Rede ({rec['situacao']}). Ainda pode ser recusada."
             if col == COL_APAGAR:
                 return "Apagar este Pix" if rec["tipo_venda"] == "manual" else None
             if col in COPIAVEIS and _copiavel(rec, col):
@@ -87,7 +89,8 @@ class NotaDelegate(QStyledItemDelegate):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
 
-        fundo = "#E0F7EE" if ok else "#FFFFFF"
+        pendente = bool(rec.get("situacao"))
+        fundo = "#E0F7EE" if ok else ("#FFF1D6" if pendente else "#FFFFFF")
         if option.state & QStyle.State_MouseOver and not ok:
             fundo = "#F6F4FD"
         p.fillRect(r, QColor(fundo))
@@ -113,7 +116,7 @@ class NotaDelegate(QStyledItemDelegate):
                 p.drawPolyline([c.topLeft() + d for d in _TICK])
         elif col == COL_FUNCAO:
             frente, tras = theme.COR_TIPO[tipo_de(rec)]
-            pill = QRectF(r.center().x() - 24, r.center().y() - 12, 48, 24)
+            pill = QRectF(r.center().x() - 24, r.center().y() - (18 if pendente else 12), 48, 24)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(tras))
             p.drawRoundedRect(pill, 12, 12)
@@ -121,6 +124,11 @@ class NotaDelegate(QStyledItemDelegate):
             p.setFont(fonte)
             p.setPen(QColor(frente))
             p.drawText(pill, Qt.AlignCenter, index.data())
+            if pendente:
+                fonte.setPixelSize(10)
+                p.setFont(fonte)
+                p.setPen(QColor("#8A5200"))
+                p.drawText(QRectF(r.left(), pill.bottom(), r.width(), 14), Qt.AlignCenter, "pendente")
         else:
             alinhamento = Qt.AlignCenter
             cor = theme.SUAVE if col == COL_QUANDO else theme.TINTA

@@ -70,6 +70,11 @@ def _format_funcao(modalidade: str, tipo: str, parcelas: int) -> str:
 STATUS_PIX_PAGO = {"", "aprovada", "aprovado", "paga", "pago", "recebida", "recebido", "concluida", "concluido"}
 
 
+# Venda que não vai acontecer. O que não for isso nem "aprovada" entra como pendente.
+STATUS_RECUSADO = ("negad", "recusad", "cancelad", "estornad", "desfeit", "reprovad", "expirad",
+                   "nao aprovad", "nao autorizad", "nao efetivad", "falh", "devolvid")
+
+
 def _eh_pix(modalidade: str, tipo: str, bandeira: str, meio: str, id_transacao: str) -> bool:
     if any("pix" in _norm(c) for c in (modalidade, tipo, bandeira, meio)):
         return True
@@ -84,7 +89,10 @@ def parse_rede_excel(
     data_fim: dt.date,
     pix_ignorados: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Lê o relatório. Pix que não puder ser aproveitado é descrito em pix_ignorados."""
+    """Lê o relatório. Pix que não puder ser aproveitado é descrito em pix_ignorados.
+
+    Cartão ainda não aprovado vem com "situacao" preenchida; recusado ou cancelado fica de fora.
+    """
     wb = openpyxl.load_workbook(filepath, data_only=True)
     ws = wb.active
 
@@ -107,8 +115,11 @@ def parse_rede_excel(
         id_transacao = str(get(row, "ID Transação", "") or "").strip()
         pix = _eh_pix(*(str(get(row, c, "") or "") for c in
                         ("modalidade", "tipo", "bandeira", "meio de pagamento")), id_transacao)
-        if not pix and status and status != "aprovada":
-            continue
+        situacao = ""
+        if not pix and status and _norm(status) not in ("aprovada", "aprovado"):
+            if any(s in _norm(status) for s in STATUS_RECUSADO):
+                continue
+            situacao = status
         if cancelada in ("sim", "yes", "true", "1"):
             continue
 
@@ -165,6 +176,7 @@ def parse_rede_excel(
             "bandeira": bandeira,
             "autorizador": autorizador,
             "nsu": nsu,
+            "situacao": situacao,
         }
         from database import make_tx_hash
         rec["tx_hash"] = make_tx_hash(rec)

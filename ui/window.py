@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, fmt_brl, fmt_data, fmt_periodo, plural, tipo_de
+from core import (
+    FINAIS, USUARIOS, USUARIOS_COM_PIX, fmt_brl, fmt_data, fmt_periodo, plural, tipo_de,
+)
 from database import (
     adicionar_pix_manual, apagar_pix_manual, ensure_sql_exists, get_checked_map, get_meta, load_from_sql,
-    replace_notas_preserving_checks, set_checked,
+    conciliar_pendentes, replace_notas_preserving_checks, set_checked,
 )
 from exportar import exportar_conferencia, nome_sugerido
 from parser import parse_rede_excel
@@ -298,7 +300,7 @@ class MainWindow(QMainWindow):
             finais = " ou ".join(FINAIS[loja] for loja in self.lojas)
             QMessageBox.warning(
                 self, "Nenhuma venda das suas lojas",
-                f"Não há vendas aprovadas das máquinas {finais} neste arquivo. "
+                f"Não há vendas das máquinas {finais} neste arquivo. "
                 "Confira se este é o seu relatório. A conferência atual foi mantida.",
             )
             return
@@ -307,12 +309,15 @@ class MainWindow(QMainWindow):
         dialogo = DialogoPeriodo(registros, self.lojas, arquivo, self)
         if dialogo.exec() != QDialog.Accepted:
             return
-        self.importar(dialogo.selecionados(), *dialogo.periodo(), arquivo)
+        self.importar(dialogo.selecionados(), *dialogo.periodo(), arquivo, registros)
 
-    def importar(self, registros: list[dict], ini: dt.date, fim: dt.date, arquivo: str) -> None:
+    def importar(self, registros: list[dict], ini: dt.date, fim: dt.date, arquivo: str,
+                 do_arquivo: list[dict] | None = None) -> None:
         self.meta.update(periodo_inicio=ini.isoformat(), periodo_fim=fim.isoformat(), origem_arquivo=arquivo)
+        marcadas = get_checked_map(self.conn)
+        sumidas = conciliar_pendentes(self.conn, do_arquivo or registros, self.usuario, marcadas)
         replace_notas_preserving_checks(
-            self.conn, registros, get_checked_map(self.conn), self.usuario,
+            self.conn, registros, marcadas, self.usuario,
             self.meta["periodo_inicio"], self.meta["periodo_fim"], arquivo,
         )
         self.conferencia.busca.clear()
@@ -320,7 +325,18 @@ class MainWindow(QMainWindow):
             next(iter(filtro.botoes.values())).setChecked(True)
         self._atualizar()
         self.ir(self.resumo)
-        self.aviso.mostrar(f"{plural(len(registros), 'nota carregada', 'notas carregadas')}")
+        pendentes = sum(1 for r in registros if r.get("situacao"))
+        extra = f", {plural(pendentes, 'pendente', 'pendentes')}" if pendentes else ""
+        self.aviso.mostrar(f"{plural(len(registros), 'nota carregada', 'notas carregadas')}{extra}")
+        if sumidas:
+            linhas = "\n".join(
+                f"{r['loja']}, {fmt_data(r['data_venda'])} às {r['hora_venda'][:5]}, {fmt_brl(r['valor'])}"
+                for r in sumidas)
+            QMessageBox.warning(
+                self, "Nota lançada sem aprovação",
+                "Estas vendas estavam pendentes quando você lançou a nota e agora não estão no relatório:"
+                f"\n\n{linhas}\n\nConfira na maquininha. Se a venda foi recusada, cancele a nota.",
+            )
 
     def baixar_planilha(self) -> None:
         if not self.usuario:

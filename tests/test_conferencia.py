@@ -21,6 +21,27 @@ def nota(n, data="2026-12-24", funcao="deb"):
     return rec
 
 
+class Pendentes(unittest.TestCase):
+    def ler(self, *status):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        cab = ["data da venda", "hora da venda", "status da venda", "valor da venda original",
+               "modalidade", "código da maquininha"]
+        ws.append(["x"])
+        ws.append(cab)
+        for i, s in enumerate(status):
+            ws.append(["24/12/2026", "10:00:00", s, 10 + i, "débito", "00009315"])
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "r.xlsx"
+            wb.save(arq)
+            dia = dt.date(2026, 12, 24)
+            return parse_rede_excel(arq, dia, dia)
+
+    def test_pendente_entra_e_recusada_fica_de_fora(self):
+        notas = self.ler("aprovada", "em processamento", "pendente", "negada", "cancelada", "não aprovada")
+        self.assertEqual([n["situacao"] for n in notas], ["", "em processamento", "pendente"])
+
+
 class Historico(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -75,6 +96,25 @@ class Historico(unittest.TestCase):
         self.conn, _ = database.load_from_sql()
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notas").fetchone()[0], 0)
         self.assertNotIn(h, database.load_history())
+
+    def test_pendente_lancada_continua_marcada_depois_de_aprovada(self):
+        pendente = {**nota(1), "autorizador": "", "situacao": "em processamento"}
+        pendente["tx_hash"] = database.make_tx_hash(pendente)
+        self.carregar([pendente])
+        database.set_checked(self.conn, pendente["tx_hash"], 1)
+        self.conn, _ = database.load_from_sql()
+        aprovada = nota(1)
+        marcadas = database.get_checked_map(self.conn)
+        self.assertEqual(database.conciliar_pendentes(self.conn, [aprovada], "marcos", marcadas), [])
+        database.replace_notas_preserving_checks(self.conn, [aprovada], marcadas, "marcos", "", "", "x")
+        self.assertEqual(self.marcada(), 1)
+
+    def test_avisa_quando_pendente_lancada_some_do_relatorio(self):
+        pendente = {**nota(1), "situacao": "pendente"}
+        self.carregar([pendente])
+        database.set_checked(self.conn, pendente["tx_hash"], 1)
+        sumidas = database.conciliar_pendentes(self.conn, [nota(2)], "marcos", {})
+        self.assertEqual([r["valor"] for r in sumidas], [11.0])
 
     def test_desmarcar_remove_do_historico(self):
         a = nota(1)

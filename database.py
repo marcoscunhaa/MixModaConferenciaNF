@@ -156,7 +156,8 @@ def _build_memory_db() -> sqlite3.Connection:
             autorizador TEXT NOT NULL,
             nsu TEXT NOT NULL,
             checked INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            situacao TEXT NOT NULL DEFAULT ''
         )
     """)
     conn.commit()
@@ -197,7 +198,8 @@ def export_sql_text(conn: sqlite3.Connection) -> str:
             autorizador TEXT NOT NULL,
             nsu TEXT NOT NULL,
             checked INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            situacao TEXT NOT NULL DEFAULT ''
         );""",
     ]
 
@@ -272,6 +274,37 @@ def get_checked_map(conn: sqlite3.Connection) -> dict[str, int]:
     return checked
 
 
+def conciliar_pendentes(
+    conn: sqlite3.Connection, novos: list[dict[str, Any]], usuario: str, checked_map: dict[str, int]
+) -> list[dict[str, Any]]:
+    """Leva a marcação das pendentes já lançadas para a versão nova da mesma venda.
+
+    A Rede pode preencher autorizador ou NSU só na aprovação, o que muda a chave da nota.
+    Devolve as que foram lançadas e sumiram do relatório (podem ter sido recusadas).
+    """
+    _, lojas = USUARIOS[usuario]
+    antigas = [dict(r) for r in conn.execute(
+        f"SELECT * FROM notas WHERE situacao <> '' AND checked = 1 AND loja IN ({','.join('?' * len(lojas))})",
+        lojas)]
+    chave = lambda r: (r["maquina_final"], r["data_venda"], r["hora_venda"], round(float(r["valor"]), 2))
+    hashes = {r["tx_hash"] for r in novos}
+    usados = {a["tx_hash"] for a in antigas if a["tx_hash"] in hashes}
+    sumidas = []
+    for antiga in antigas:
+        if antiga["tx_hash"] in hashes:
+            continue
+        par = next((r for r in novos if r["tx_hash"] not in usados and not checked_map.get(r["tx_hash"])
+                    and chave(r) == chave(antiga)), None)
+        if par:
+            usados.add(par["tx_hash"])
+            checked_map[par["tx_hash"]] = 1
+            continue
+        datas = [r["data_venda"] for r in novos if r["maquina_final"] == antiga["maquina_final"]]
+        if datas and min(datas) <= antiga["data_venda"]:
+            sumidas.append(antiga)
+    return sumidas
+
+
 def replace_notas_preserving_checks(
     conn: sqlite3.Connection,
     records: list[dict[str, Any]],
@@ -299,8 +332,8 @@ def replace_notas_preserving_checks(
             INSERT INTO notas (
                 tx_hash, loja, maquina_final, data_venda, hora_venda, valor,
                 modalidade, tipo_venda, parcelas, funcao, bandeira, autorizador,
-                nsu, checked, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+                nsu, checked, updated_at, situacao
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'), ?)
             """,
             (
                 tx_hash,
@@ -317,6 +350,7 @@ def replace_notas_preserving_checks(
                 rec["autorizador"],
                 rec["nsu"],
                 checked,
+                rec.get("situacao", ""),
             ),
         )
     conn.commit()
