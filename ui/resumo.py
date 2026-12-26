@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from core import FINAIS, estatisticas, fmt_brl, plural, tipos_exibidos
+from core import FINAIS, bandeiras, estatisticas, fmt_brl, plural, soma_cartoes, tipos_exibidos
 from ui import theme
 from ui.widgets import Anel, Barra, botao, cartao, texto
 
@@ -49,6 +49,64 @@ class CartaoLoja(QFrame):
         else:
             self.falta.setStyleSheet(f"font-weight: 700; color: {theme.VERDE};")
             self.falta.setText("Tudo lançado" if s["qtd"] else "Sem vendas no período")
+
+
+class CartaoBandeiras(QFrame):
+    """Todos os cartões: cada bandeira por loja e a soma no final."""
+
+    def __init__(self, lojas: tuple[str, str]) -> None:
+        super().__init__()
+        self.lojas = lojas
+        self.setObjectName("cartao")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 22, 22, 22)
+        lay.setSpacing(12)
+        topo = QHBoxLayout()
+        topo.addWidget(texto("Cartões por bandeira", "secao"))
+        topo.addStretch()
+        self.total = texto("", "", f"font-size: 20px; font-weight: 700; color: {theme.VIOLETA};")
+        topo.addWidget(self.total)
+        lay.addLayout(topo)
+        self.grade = QGridLayout()
+        self.grade.setSpacing(0)
+        lay.addLayout(self.grade)
+
+    def _celula(self, conteudo: str, estilo: str, linha: int, coluna: int) -> None:
+        cel = texto(conteudo, "", estilo)
+        if coluna:
+            cel.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            cel.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.grade.addWidget(cel, linha, coluna)
+
+    def atualizar(self, linhas: list[dict]) -> None:
+        while self.grade.count():
+            antigo = self.grade.takeAt(0).widget()
+            antigo.hide()
+            antigo.deleteLater()
+
+        grupos = [[r for r in linhas if r["loja"] == loja] for loja in self.lojas] + [linhas]
+        qtd, valor = soma_cartoes(linhas)
+        self.total.setText(f"{plural(qtd, 'nota', 'notas')}, {fmt_brl(valor)}")
+
+        cabecalho = f"padding: 10px 12px; color: {theme.SUAVE}; border-bottom: 3px solid {theme.LINHA};"
+        self._celula("Bandeira", cabecalho, 0, 0)
+        for c, nome in enumerate([*self.lojas, "Duas lojas"], start=1):
+            cor = theme.COR_LOJA.get(nome, theme.TINTA)
+            self._celula(nome, f"color: {cor}; font-weight: 700; padding: 10px 12px;"
+                               f" border-bottom: 3px solid {cor};", 0, c)
+
+        nomes = bandeiras(linhas)
+        for l, bandeira in enumerate([*nomes, None], start=1):
+            estilo = (f"padding: 12px; border-bottom: 1px solid {theme.LINHA};" if bandeira
+                      else "padding: 12px; background: #F0EDFC; font-weight: 700;")
+            self._celula(bandeira or "Total em cartões", estilo, l, 0)
+            for c, grupo in enumerate(grupos, start=1):
+                n, v = soma_cartoes(grupo, bandeira)
+                self._celula(f"{plural(n, 'nota', 'notas')}    {fmt_brl(v)}", estilo, l, c)
+
+        self.grade.setColumnStretch(0, 2)
+        for c in range(1, 4):
+            self.grade.setColumnStretch(c, 3)
 
 
 class PaginaResumo(QScrollArea):
@@ -149,6 +207,8 @@ class PaginaResumo(QScrollArea):
             grade.setColumnStretch(c, 3)
         q.addLayout(grade)
         lay.addWidget(quadro)
+        self.cartoes_bandeira = CartaoBandeiras(self.lojas)
+        lay.addWidget(self.cartoes_bandeira)
         lay.addStretch()
 
     def atualizar(self, linhas: list[dict], periodo: str, arquivo: str) -> None:
@@ -163,6 +223,7 @@ class PaginaResumo(QScrollArea):
         self.lancado.setText(f"Lançadas: {geral['ok']} ({fmt_brl(geral['ok_val'])})")
         self.pendente.setText(f"Faltam: {geral['falta']} ({fmt_brl(geral['falta_val'])})")
         self.anel.definir(geral["pct"])
+        self.cartoes_bandeira.atualizar(linhas)
         for loja, s in zip(self.lojas, por_loja):
             self.cartoes[loja].atualizar(s)
         for c, s in enumerate([*por_loja, geral]):

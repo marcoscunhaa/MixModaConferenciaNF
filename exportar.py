@@ -13,7 +13,9 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from core import CURTO, FINAIS, USUARIOS, fmt_periodo, tipo_de, tipos_exibidos
+from core import (
+    CURTO, FINAIS, USUARIOS, bandeiras, fmt_periodo, nome_bandeira, tipo_de, tipos_exibidos,
+)
 from parser import _normalize_autorizador
 
 TINTA, SUAVE, LINHA, FAIXA = "1D1240", "6B6490", "E4E0F2", "F4F2FB"
@@ -96,7 +98,7 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
             (str(r["hora_venda"])[:5], None, "center"),
             (float(r["valor"]), MOEDA, "right"),
             ({"deb": "Deb", "pix": "Pix"}.get(tipo_de(r), str(r["funcao"])), None, "center"),
-            (str(r["bandeira"]), None, "center"),
+            (nome_bandeira(r), None, "center"),
             (_normalize_autorizador(r["autorizador"]), "@", "center"),
         )
         for letra, (valor, formato, alinhar) in zip(letras, valores):
@@ -129,7 +131,7 @@ def _aba_loja(wb: Workbook, loja: str, notas: list[dict], periodo: str) -> int:
 
 
 def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict, periodo: str, arquivo: str, gerado: dt.datetime,
-                com_pix: bool) -> None:
+                com_pix: bool, marcas: list[str]) -> None:
     ws.title = "Resumo"
     ws.sheet_properties.tabColor = TINTA
     _pagina(ws, paisagem=True)
@@ -207,6 +209,41 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict, periodo: str, arquivo
     for n in range(8, linha_total + 1):
         ws.row_dimensions[n].height = 22
 
+    # Quadro dos cartões por bandeira, com a soma de todos (sem Pix).
+    titulo = linha_total + 2
+    _cel(ws, f"A{titulo}", "Cartões por bandeira", tam=14, negrito=True)
+    ws.row_dimensions[titulo].height = 24
+    cab = titulo + 1
+    _cel(ws, f"A{cab}", "Bandeira", negrito=True, borda=True)
+    _cel(ws, f"A{cab + 1}", None, borda=True)
+    for ini, fim, nome in grupos:
+        cor = COR_LOJA.get(nome, TINTA)
+        ws[f"{fim}{cab}"].fill = PatternFill("solid", fgColor=cor)
+        ws.merge_cells(f"{ini}{cab}:{fim}{cab}")
+        _cel(ws, f"{ini}{cab}", nome, cor="FFFFFF", negrito=True, fundo=cor, alinhar="center")
+        _cel(ws, f"{ini}{cab + 1}", "Notas", tam=10, cor=SUAVE, alinhar="center", borda=True)
+        _cel(ws, f"{fim}{cab + 1}", "Valor", tam=10, cor=SUAVE, alinhar="right", borda=True)
+
+    primeira = cab + 2
+    for i, marca in enumerate(marcas):
+        n = primeira + i
+        _cel(ws, f"A{n}", marca, borda=True).data_type = "s"
+        for ini, fim, loja in grupos[:2]:
+            coluna, valor = col(loja, "F"), col(loja, "D")
+            _cel(ws, f"{ini}{n}", f"=COUNTIF({coluna},$A{n})", alinhar="center", borda=True)
+            _cel(ws, f"{fim}{n}", f"=SUMIF({coluna},$A{n},{valor})", formato=MOEDA, alinhar="right", borda=True)
+        _cel(ws, f"F{n}", f"=B{n}+D{n}", alinhar="center", borda=True, negrito=True)
+        _cel(ws, f"G{n}", f"=C{n}+E{n}", formato=MOEDA, alinhar="right", borda=True, negrito=True)
+
+    total_cartoes = primeira + len(marcas)
+    _cel(ws, f"A{total_cartoes}", "Total em cartões", negrito=True, fundo=LINHA)
+    for letra in "BCDEFG":
+        soma = f"=SUM({letra}{primeira}:{letra}{total_cartoes - 1})" if marcas else 0
+        _cel(ws, f"{letra}{total_cartoes}", soma, negrito=True, fundo=LINHA,
+             formato=MOEDA if letra in "CEG" else "0", alinhar="right" if letra in "CEG" else "center")
+    for n in range(cab, total_cartoes + 1):
+        ws.row_dimensions[n].height = 22
+
     # Gráfico: valor por forma de pagamento em cada loja.
     grafico = BarChart()
     grafico.title = "Valor por forma de pagamento"
@@ -225,7 +262,7 @@ def _aba_resumo(ws, lojas: tuple[str, str], ultimas: dict, periodo: str, arquivo
     grafico.y_axis.majorGridlines = None
     grafico.x_axis.delete = False
     grafico.legend.position = "b"
-    ws.add_chart(grafico, f"A{linha_total + 2}")
+    ws.add_chart(grafico, f"A{total_cartoes + 2}")
 
 
 def exportar_conferencia(destino: str | Path, notas: list[dict], meta: dict[str, str],
@@ -240,5 +277,5 @@ def exportar_conferencia(destino: str | Path, notas: list[dict], meta: dict[str,
                          key=lambda r: (r["data_venda"], r["hora_venda"]))
         ultimas[loja] = _aba_loja(wb, loja, da_loja, periodo)
     _aba_resumo(resumo, lojas, ultimas, periodo, meta.get("origem_arquivo", ""),
-                gerado or dt.datetime.now(), com_pix)
+                gerado or dt.datetime.now(), com_pix, bandeiras(notas))
     wb.save(destino)

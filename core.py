@@ -98,6 +98,26 @@ def tipo_de(rec: dict[str, Any]) -> str:
     return "1x" if funcao == "1x" else "parc"
 
 
+def nome_bandeira(rec: dict[str, Any]) -> str:
+    return str(rec.get("bandeira") or "").strip() or "Sem bandeira"
+
+
+def bandeiras(rows: list[dict[str, Any]]) -> list[str]:
+    """Bandeiras presentes nas vendas de cartão, da que mais vendeu para a que menos vendeu."""
+    totais: dict[str, float] = {}
+    for r in rows:
+        if tipo_de(r) != "pix":
+            totais[nome_bandeira(r)] = totais.get(nome_bandeira(r), 0.0) + float(r["valor"])
+    return sorted(totais, key=lambda b: (-totais[b], b))
+
+
+def soma_cartoes(rows: list[dict[str, Any]], bandeira: str | None = None) -> tuple[int, float]:
+    """Quantidade e valor das notas de cartão (Pix fica de fora)."""
+    itens = [r for r in rows
+             if tipo_de(r) != "pix" and (bandeira is None or nome_bandeira(r) == bandeira)]
+    return len(itens), round(sum(float(r["valor"]) for r in itens), 2)
+
+
 def estatisticas(rows: list[dict[str, Any]]) -> dict[str, Any]:
     def soma(itens):
         return round(sum(float(r["valor"]) for r in itens), 2)

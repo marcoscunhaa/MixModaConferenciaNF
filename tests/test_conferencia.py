@@ -8,7 +8,7 @@ from unittest import mock
 import openpyxl
 
 import database
-from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, estatisticas, ler_hora, ler_valor, saudacao
+from core import FINAIS, USUARIOS, USUARIOS_COM_PIX, bandeiras, soma_cartoes, estatisticas, ler_hora, ler_valor, saudacao
 from exportar import exportar_conferencia
 from parser import parse_rede_excel
 
@@ -180,6 +180,16 @@ class FernandaEVitoria(unittest.TestCase):
         self.assertEqual((nome, lojas), ("Fernanda e Vitória", ("Loja Pedras", "Fonte da Economia")))
         self.assertEqual([FINAIS[l] for l in lojas], ["7394", "7703"])
         self.assertIn("fernanda_vitoria", USUARIOS_COM_PIX)
+
+
+class Bandeiras(unittest.TestCase):
+    def test_soma_dos_cartoes_nao_inclui_pix(self):
+        rows = [{**nota(1), "bandeira": "Visa"}, {**nota(2), "bandeira": "Mastercard"},
+                {**nota(3), "bandeira": "Mastercard"},
+                {**nota(4), "bandeira": "Pix", "modalidade": "pix", "funcao": "pix"}]
+        self.assertEqual(bandeiras(rows), ["Mastercard", "Visa"])
+        self.assertEqual(soma_cartoes(rows, "Mastercard"), (2, 25.0))
+        self.assertEqual(soma_cartoes(rows), (3, 36.0))
 
 
 class Ordem(unittest.TestCase):
